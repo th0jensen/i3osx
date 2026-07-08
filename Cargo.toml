@@ -1,0 +1,11 @@
+[package]
+name = "i3osx"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+block = "0.1"
+cocoa = "0.26"
+core-foundation = "0.10"
+libc = "0.2"
+objc = "0.2"
