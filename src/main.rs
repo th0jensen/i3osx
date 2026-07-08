@@ -10,9 +10,14 @@ use libc::{c_char, c_double, c_int, c_long, c_uint, c_void, pid_t};
 use objc::declare::ClassDecl;
 use objc::runtime::{Object, Sel};
 use objc::{class, msg_send, sel, sel_impl};
+use serde::{Deserialize, Serialize};
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
+use std::env;
 use std::ffi::{CStr, CString};
+use std::fs;
+use std::hash::{Hash, Hasher};
+use std::path::PathBuf;
 use std::process::Command;
 use std::ptr;
 
@@ -46,6 +51,206 @@ const HOTKEY_SPLIT_HORIZONTAL: u32 = 8;
 const HOTKEY_SPLIT_TOGGLE: u32 = 9;
 const HOTKEY_SPLIT_OFF: u32 = 10;
 const GHOSTTY_TOGGLE_SCRIPT: &str = "/Users/thomas/scripts/toggle-ghostty.sh";
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct AppConfig {
+    #[serde(default)]
+    general: GeneralConfig,
+    #[serde(default)]
+    rules: Vec<WindowRule>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct GeneralConfig {
+    #[serde(default = "default_ghostty_toggle_script")]
+    ghostty_toggle_script: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct WindowRule {
+    action: RuleAction,
+    bundle_id: Option<String>,
+    app_name: Option<String>,
+    title_contains: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum RuleAction {
+    Manage,
+    Ignore,
+    Floating,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct PersistentState {
+    #[serde(default)]
+    floating: Vec<PersistentWindowKey>,
+    #[serde(default)]
+    tab_order: Vec<PersistentWindowKey>,
+    #[serde(default)]
+    split_roots: Vec<Option<PersistentSplitNode>>,
+}
+
+#[derive(Clone, Debug, Eq, Deserialize, Serialize)]
+struct PersistentWindowKey {
+    bundle_id: Option<String>,
+    #[serde(default)]
+    window_id: Option<u32>,
+    title: String,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+enum PersistentSplitNode {
+    Leaf(PersistentWindowKey),
+    Split {
+        orientation: SplitOrientation,
+        children: Vec<PersistentSplitNode>,
+    },
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            general: GeneralConfig::default(),
+            rules: default_rules(),
+        }
+    }
+}
+
+impl Default for GeneralConfig {
+    fn default() -> Self {
+        Self {
+            ghostty_toggle_script: default_ghostty_toggle_script(),
+        }
+    }
+}
+
+fn default_ghostty_toggle_script() -> String {
+    GHOSTTY_TOGGLE_SCRIPT.to_string()
+}
+
+fn default_rules() -> Vec<WindowRule> {
+    vec![
+        WindowRule {
+            action: RuleAction::Ignore,
+            bundle_id: Some("com.apple.finder".to_string()),
+            app_name: None,
+            title_contains: None,
+        },
+        WindowRule {
+            action: RuleAction::Ignore,
+            bundle_id: Some("com.apple.systempreferences".to_string()),
+            app_name: None,
+            title_contains: None,
+        },
+        WindowRule {
+            action: RuleAction::Ignore,
+            bundle_id: Some("com.apple.systemsettings".to_string()),
+            app_name: None,
+            title_contains: None,
+        },
+        WindowRule {
+            action: RuleAction::Ignore,
+            bundle_id: Some("com.apple.notificationcenter".to_string()),
+            app_name: None,
+            title_contains: None,
+        },
+        WindowRule {
+            action: RuleAction::Ignore,
+            bundle_id: Some("com.apple.dock".to_string()),
+            app_name: None,
+            title_contains: None,
+        },
+        WindowRule {
+            action: RuleAction::Ignore,
+            bundle_id: Some("com.apple.controlcenter".to_string()),
+            app_name: None,
+            title_contains: None,
+        },
+    ]
+}
+
+fn app_support_dir() -> PathBuf {
+    let home = env::var("HOME").unwrap_or_else(|_| ".".to_string());
+    PathBuf::from(home).join("Library/Application Support/i3osx")
+}
+
+fn config_path() -> PathBuf {
+    app_support_dir().join("config.toml")
+}
+
+fn state_path() -> PathBuf {
+    app_support_dir().join("state.json")
+}
+
+fn ensure_app_files() {
+    let dir = app_support_dir();
+    if let Err(error) = fs::create_dir_all(&dir) {
+        eprintln!("i3osx: failed to create {}: {}", dir.display(), error);
+        return;
+    }
+
+    let config = config_path();
+    if !config.exists() {
+        let default = toml::to_string_pretty(&AppConfig::default()).unwrap_or_default();
+        if let Err(error) = fs::write(&config, default) {
+            eprintln!(
+                "i3osx: failed to write default config {}: {}",
+                config.display(),
+                error
+            );
+        }
+    }
+}
+
+fn load_config() -> AppConfig {
+    ensure_app_files();
+    let path = config_path();
+    match fs::read_to_string(&path) {
+        Ok(contents) => match toml::from_str(&contents) {
+            Ok(config) => config,
+            Err(error) => {
+                eprintln!(
+                    "i3osx: failed to parse config {}: {}; using defaults",
+                    path.display(),
+                    error
+                );
+                AppConfig::default()
+            }
+        },
+        Err(error) => {
+            eprintln!(
+                "i3osx: failed to read config {}: {}; using defaults",
+                path.display(),
+                error
+            );
+            AppConfig::default()
+        }
+    }
+}
+
+fn load_state() -> PersistentState {
+    ensure_app_files();
+    let path = state_path();
+    match fs::read_to_string(&path) {
+        Ok(contents) => serde_json::from_str(&contents).unwrap_or_default(),
+        Err(_) => PersistentState::default(),
+    }
+}
+
+fn save_state(state: &PersistentState) {
+    ensure_app_files();
+    let path = state_path();
+    match serde_json::to_string_pretty(state) {
+        Ok(contents) => {
+            if let Err(error) = fs::write(&path, contents) {
+                eprintln!("i3osx: failed to write state {}: {}", path.display(), error);
+            }
+        }
+        Err(error) => eprintln!("i3osx: failed to serialize state: {}", error),
+    }
+}
 
 const NS_WINDOW_STYLE_MASK_BORDERLESS: u64 = 0;
 const NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL: u64 = 1 << 7;
@@ -83,13 +288,15 @@ struct Frame {
     height: f64,
 }
 
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq)]
 struct WindowKey {
     pid: pid_t,
+    bundle_id: Option<String>,
+    window_id: Option<u32>,
     title: String,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 enum SplitOrientation {
     Vertical,
     Horizontal,
@@ -121,6 +328,8 @@ struct PendingSplit {
 
 struct ManagedWindow {
     pid: pid_t,
+    bundle_id: Option<String>,
+    window_id: Option<u32>,
     title: String,
     frame: Frame,
     element: AXUIElementRef,
@@ -135,6 +344,8 @@ impl Clone for ManagedWindow {
 
         Self {
             pid: self.pid,
+            bundle_id: self.bundle_id.clone(),
+            window_id: self.window_id,
             title: self.title.clone(),
             frame: self.frame,
             element: self.element,
@@ -151,6 +362,74 @@ impl Drop for ManagedWindow {
     }
 }
 
+impl PartialEq for PersistentWindowKey {
+    fn eq(&self, other: &Self) -> bool {
+        match (self.window_id, other.window_id) {
+            (Some(left), Some(right)) => left == right && self.bundle_id == other.bundle_id,
+            (None, None) => self.title == other.title && self.bundle_id == other.bundle_id,
+            _ => false,
+        }
+    }
+}
+
+impl Hash for PersistentWindowKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.bundle_id.hash(state);
+        if let Some(window_id) = self.window_id {
+            window_id.hash(state);
+        } else {
+            self.title.hash(state);
+        }
+    }
+}
+
+impl PartialEq for WindowKey {
+    fn eq(&self, other: &Self) -> bool {
+        if self.pid != other.pid {
+            return false;
+        }
+
+        match (self.window_id, other.window_id) {
+            (Some(left), Some(right)) => left == right,
+            (None, None) => self.title == other.title && self.bundle_id == other.bundle_id,
+            _ => false,
+        }
+    }
+}
+
+impl Hash for WindowKey {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.pid.hash(state);
+        if let Some(window_id) = self.window_id {
+            window_id.hash(state);
+        } else {
+            self.bundle_id.hash(state);
+            self.title.hash(state);
+        }
+    }
+}
+
+impl PersistentWindowKey {
+    fn matches_runtime(&self, key: &WindowKey) -> bool {
+        match (self.window_id, key.window_id) {
+            (Some(persisted), Some(runtime)) => {
+                persisted == runtime && self.bundle_id == key.bundle_id
+            }
+            _ => self.title == key.title && self.bundle_id == key.bundle_id,
+        }
+    }
+}
+
+impl WindowKey {
+    fn persistent(&self) -> PersistentWindowKey {
+        PersistentWindowKey {
+            bundle_id: self.bundle_id.clone(),
+            window_id: self.window_id,
+            title: self.title.clone(),
+        }
+    }
+}
+
 impl ManagedWindow {
     fn matches(&self, other: &ManagedWindow) -> bool {
         self.same_window(other)
@@ -162,12 +441,21 @@ impl ManagedWindow {
     }
 
     fn same_window(&self, other: &ManagedWindow) -> bool {
-        self.pid == other.pid && (self.element == other.element || self.title == other.title)
+        if self.pid != other.pid {
+            return false;
+        }
+
+        match (self.window_id, other.window_id) {
+            (Some(left), Some(right)) => left == right,
+            _ => self.element == other.element || self.title == other.title,
+        }
     }
 
     fn key(&self) -> WindowKey {
         WindowKey {
             pid: self.pid,
+            bundle_id: self.bundle_id.clone(),
+            window_id: self.window_id,
             title: self.title.clone(),
         }
     }
@@ -407,38 +695,64 @@ struct ScreenInfo {
     physical_frame: Frame,
 }
 
+#[derive(Clone, Debug)]
+struct ChromeIdentity {
+    key: WindowKey,
+    frame: Frame,
+}
+
 struct WindowManager {
     overlays: Vec<TabOverlay>,
     windows: Vec<ManagedWindow>,
     focused: Option<ManagedWindow>,
-    floating_windows: HashSet<WindowKey>,
+    config: AppConfig,
+    floating_windows: HashSet<PersistentWindowKey>,
     tab_order: Vec<WindowKey>,
+    persisted_tab_order: Vec<PersistentWindowKey>,
     split_roots: Vec<Option<SplitNode>>,
+    persisted_split_roots: Vec<Option<PersistentSplitNode>>,
+    chrome_identities: Vec<ChromeIdentity>,
     pending_split: Option<PendingSplit>,
     last_split_orientation: SplitOrientation,
     observed_pids: HashSet<pid_t>,
     ax_observers: Vec<AXObserverRef>,
+    paused: bool,
 }
 
 impl WindowManager {
     unsafe fn new() -> Self {
+        let config = load_config();
+        let state = load_state();
         Self {
             overlays: Vec::new(),
             windows: Vec::new(),
             focused: None,
-            floating_windows: HashSet::new(),
+            config,
+            floating_windows: state.floating.into_iter().collect(),
             tab_order: Vec::new(),
+            persisted_tab_order: state.tab_order,
             split_roots: Vec::new(),
+            persisted_split_roots: state.split_roots,
+            chrome_identities: Vec::new(),
             pending_split: None,
             last_split_orientation: SplitOrientation::Vertical,
             observed_pids: HashSet::new(),
             ax_observers: Vec::new(),
+            paused: false,
         }
     }
 
     unsafe fn refresh(&mut self) {
+        if self.paused {
+            for overlay in &self.overlays {
+                overlay.hide();
+            }
+            return;
+        }
+
         let previous_focus = self.focused.clone();
-        self.windows = discover_windows(&self.floating_windows);
+        self.windows = discover_windows(&self.config, &self.floating_windows);
+        self.stabilize_chrome_identities();
         self.ensure_ax_observers();
         self.reconcile_tab_order();
         for (index, window) in self.windows.iter_mut().enumerate() {
@@ -478,6 +792,112 @@ impl WindowManager {
         self.reconcile_split_roots();
         self.apply_layout(&screens, &groups);
         self.update_overlays(&screens, &groups);
+        self.remember_chrome_identities();
+    }
+
+    fn stabilize_chrome_identities(&mut self) {
+        if self.chrome_identities.is_empty() {
+            return;
+        }
+
+        let previous_counts = chrome_identity_counts(&self.chrome_identities);
+        let current_counts = managed_window_counts(&self.windows);
+        let mut used_previous = HashSet::new();
+        let mut replacements = Vec::new();
+
+        for window in &self.windows {
+            let current_key = window.key();
+            if let Some(index) = self
+                .chrome_identities
+                .iter()
+                .position(|identity| identity.key == current_key)
+            {
+                used_previous.insert(index);
+                continue;
+            }
+
+            let Some((previous_index, previous)) = self
+                .chrome_identities
+                .iter()
+                .enumerate()
+                .filter(|(index, _)| !used_previous.contains(index))
+                .filter(|(_, identity)| {
+                    let bucket = chrome_bucket(identity.key.pid, identity.key.bundle_id.as_ref());
+                    previous_counts.get(&bucket) == current_counts.get(&bucket)
+                })
+                .filter(|(_, identity)| same_chrome_candidate(identity, window))
+                .min_by(|(_, left), (_, right)| {
+                    chrome_match_score(left, window).total_cmp(&chrome_match_score(right, window))
+                })
+            else {
+                continue;
+            };
+
+            replacements.push((previous.key.clone(), current_key, window.title.clone()));
+            used_previous.insert(previous_index);
+        }
+
+        for (previous_key, current_key, title) in replacements {
+            eprintln!(
+                "i3osx: remapped preserved tab identity for '{}' despite title/window-id churn",
+                title
+            );
+            self.replace_window_key_in_state(&previous_key, &current_key);
+        }
+    }
+
+    fn replace_window_key_in_state(&mut self, previous: &WindowKey, current: &WindowKey) {
+        for key in &mut self.tab_order {
+            if key == previous {
+                *key = current.clone();
+            }
+        }
+
+        for root in &mut self.split_roots {
+            if let Some(root) = root {
+                replace_key_in_split_node(root, previous, current);
+            }
+        }
+
+        if let Some(pending) = &mut self.pending_split {
+            if pending.anchor == *previous {
+                pending.anchor = current.clone();
+            }
+        }
+
+        let previous_persistent = previous.persistent();
+        let current_persistent = current.persistent();
+
+        for key in &mut self.persisted_tab_order {
+            if *key == previous_persistent {
+                *key = current_persistent.clone();
+            }
+        }
+
+        for root in &mut self.persisted_split_roots {
+            if let Some(root) = root {
+                replace_key_in_persistent_split_node(
+                    root,
+                    &previous_persistent,
+                    &current_persistent,
+                );
+            }
+        }
+
+        if self.floating_windows.remove(&previous_persistent) {
+            self.floating_windows.insert(current_persistent);
+        }
+    }
+
+    fn remember_chrome_identities(&mut self) {
+        self.chrome_identities = self
+            .windows
+            .iter()
+            .map(|window| ChromeIdentity {
+                key: window.key(),
+                frame: window.frame,
+            })
+            .collect();
     }
 
     unsafe fn ensure_ax_observers(&mut self) {
@@ -534,9 +954,51 @@ impl WindowManager {
         }
     }
 
+    fn persist_state(&mut self) {
+        let state = PersistentState {
+            floating: self.floating_windows.iter().cloned().collect(),
+            tab_order: self.tab_order.iter().map(|key| key.persistent()).collect(),
+            split_roots: self
+                .split_roots
+                .iter()
+                .map(|root| root.as_ref().map(persistent_split_node))
+                .collect(),
+        };
+        self.persisted_tab_order = state.tab_order.clone();
+        self.persisted_split_roots = state.split_roots.clone();
+        save_state(&state);
+    }
+
+    fn reload_config(&mut self) {
+        self.config = load_config();
+        eprintln!("i3osx: reloaded config from {}", config_path().display());
+    }
+
+    unsafe fn stop_management(&mut self) {
+        self.paused = true;
+        for overlay in &self.overlays {
+            overlay.hide();
+        }
+        eprintln!("i3osx: stopped window management");
+    }
+
     fn reconcile_tab_order(&mut self) {
         let current_keys: HashSet<WindowKey> =
             self.windows.iter().map(|window| window.key()).collect();
+
+        if self.tab_order.is_empty() && !self.persisted_tab_order.is_empty() {
+            self.tab_order = self
+                .persisted_tab_order
+                .iter()
+                .filter_map(|persisted| {
+                    self.windows
+                        .iter()
+                        .find(|window| persisted.matches_runtime(&window.key()))
+                        .map(|window| window.key())
+                })
+                .collect();
+        }
+
         self.tab_order.retain(|key| current_keys.contains(key));
 
         for window in &self.windows {
@@ -545,6 +1007,13 @@ impl WindowManager {
                 self.tab_order.push(key);
             }
         }
+
+        self.tab_order.sort_by_key(|key| {
+            self.persisted_tab_order
+                .iter()
+                .position(|persisted| persisted.matches_runtime(key))
+                .unwrap_or(usize::MAX)
+        });
 
         self.windows.sort_by_key(|window| {
             self.tab_order
@@ -555,10 +1024,51 @@ impl WindowManager {
     }
 
     fn ensure_split_root_count(&mut self, count: usize) {
+        if self.split_roots.is_empty() && !self.persisted_split_roots.is_empty() {
+            self.split_roots = self
+                .persisted_split_roots
+                .iter()
+                .map(|root| {
+                    root.as_ref()
+                        .and_then(|root| runtime_split_node(root, &self.windows))
+                })
+                .collect();
+        }
+
         while self.split_roots.len() < count {
             self.split_roots.push(None);
         }
-        self.split_roots.truncate(count);
+
+        if count == 0 {
+            self.split_roots.clear();
+            return;
+        }
+
+        if self.split_roots.len() > count {
+            let extras: Vec<Option<SplitNode>> = self.split_roots.drain(count..).collect();
+            let target = self
+                .focused
+                .as_ref()
+                .and_then(|focused| {
+                    self.windows
+                        .iter()
+                        .find(|window| window.same_window(focused))
+                })
+                .and_then(|window| unsafe { screen_index_for_frame(&screen_infos(), window.frame) })
+                .unwrap_or(0)
+                .min(count - 1);
+            let mut merged = false;
+
+            for extra in extras.into_iter().flatten() {
+                self.split_roots[target] =
+                    merge_split_roots(self.split_roots[target].take(), extra);
+                merged = true;
+            }
+
+            if merged {
+                self.persist_state();
+            }
+        }
     }
 
     unsafe fn ensure_overlay_count(&mut self, count: usize) {
@@ -741,6 +1251,7 @@ impl WindowManager {
             *root = None;
         }
         self.pending_split = None;
+        self.persist_state();
         self.refresh();
         eprintln!("i3osx: released tab/split tree on current monitor");
     }
@@ -753,9 +1264,6 @@ impl WindowManager {
             return;
         };
         let focused_key = focused.key();
-        if focused_key == pending.anchor {
-            return;
-        }
 
         let Some(focused_index) = self
             .windows
@@ -769,29 +1277,75 @@ impl WindowManager {
         let Some(group) = groups.get(screen_index) else {
             return;
         };
+
+        let mut anchor_key = pending.anchor.clone();
         if !group
             .iter()
-            .any(|&index| self.windows[index].key() == pending.anchor)
+            .any(|&index| self.windows[index].key() == anchor_key)
         {
+            let Some(resolved_anchor) = self.resolve_window_key_in_group(&anchor_key, group) else {
+                eprintln!(
+                    "i3osx: pending split anchor disappeared before insertion; cancelling split"
+                );
+                self.pending_split = None;
+                return;
+            };
+            eprintln!("i3osx: resolved pending split anchor after window-id/title churn");
+            self.replace_window_key_in_state(&anchor_key, &resolved_anchor);
+            anchor_key = resolved_anchor;
+        }
+
+        if focused_key == anchor_key {
             return;
         }
 
         let root = self.split_roots[screen_index]
             .take()
-            .unwrap_or_else(|| SplitNode::Leaf(pending.anchor.clone()));
+            .unwrap_or_else(|| SplitNode::Leaf(anchor_key.clone()));
         let root = remove_key_from_split_tree(root, &focused_key)
-            .unwrap_or(SplitNode::Leaf(pending.anchor.clone()));
+            .unwrap_or(SplitNode::Leaf(anchor_key.clone()));
         self.split_roots[screen_index] = Some(insert_split_relative(
             root,
-            &pending.anchor,
+            &anchor_key,
             focused_key,
             pending.orientation,
         ));
         self.pending_split = None;
+        self.persist_state();
         eprintln!(
             "i3osx: inserted focused window into {:?} split",
             pending.orientation
         );
+    }
+
+    fn resolve_window_key_in_group(&self, key: &WindowKey, group: &[usize]) -> Option<WindowKey> {
+        if let Some(window) = group
+            .iter()
+            .filter_map(|&index| self.windows.get(index))
+            .find(|window| window.key() == *key)
+        {
+            return Some(window.key());
+        }
+
+        let identity = self
+            .chrome_identities
+            .iter()
+            .find(|identity| identity.key == *key)?;
+        let previous_counts = chrome_identity_counts(&self.chrome_identities);
+        let current_counts = managed_window_counts(&self.windows);
+        let bucket = chrome_bucket(identity.key.pid, identity.key.bundle_id.as_ref());
+        if previous_counts.get(&bucket) != current_counts.get(&bucket) {
+            return None;
+        }
+
+        group
+            .iter()
+            .filter_map(|&index| self.windows.get(index))
+            .filter(|window| same_chrome_candidate(identity, window))
+            .min_by(|left, right| {
+                chrome_match_score(identity, left).total_cmp(&chrome_match_score(identity, right))
+            })
+            .map(|window| window.key())
     }
 
     fn reconcile_split_roots(&mut self) {
@@ -811,7 +1365,7 @@ impl WindowManager {
             return;
         };
 
-        let key = window.key();
+        let key = window.key().persistent();
         if self.floating_windows.remove(&key) {
             eprintln!("i3osx: disabled floating for '{}'", window.title);
         } else {
@@ -831,16 +1385,15 @@ impl WindowManager {
             self.floating_windows.insert(key);
         }
 
+        self.persist_state();
         self.refresh();
     }
 
     fn execute_ghostty_toggle(&self) {
-        match Command::new(GHOSTTY_TOGGLE_SCRIPT).spawn() {
-            Ok(_) => eprintln!("i3osx: executed {}", GHOSTTY_TOGGLE_SCRIPT),
-            Err(error) => eprintln!(
-                "i3osx: failed to execute {}: {}",
-                GHOSTTY_TOGGLE_SCRIPT, error
-            ),
+        let script = &self.config.general.ghostty_toggle_script;
+        match Command::new(script).spawn() {
+            Ok(_) => eprintln!("i3osx: executed {}", script),
+            Err(error) => eprintln!("i3osx: failed to execute {}: {}", script, error),
         }
     }
 
@@ -888,6 +1441,7 @@ impl WindowManager {
                     self.windows[focused_index].title,
                     if offset < 0 { "left" } else { "right" }
                 );
+                self.persist_state();
                 self.refresh();
                 return;
             }
@@ -920,6 +1474,7 @@ impl WindowManager {
             return;
         };
         self.tab_order.swap(focused_order_index, other_order_index);
+        self.persist_state();
         eprintln!(
             "i3osx: moved '{}' {} in base tab bar",
             self.windows[focused_index].title,
@@ -995,6 +1550,55 @@ impl WindowManager {
         let groups = build_screen_groups(&screens, &self.windows);
         self.apply_layout(&screens, &groups);
         self.update_overlays(&screens, &groups);
+    }
+}
+
+fn persistent_split_node(node: &SplitNode) -> PersistentSplitNode {
+    match node {
+        SplitNode::Leaf(key) => PersistentSplitNode::Leaf(key.persistent()),
+        SplitNode::Split {
+            orientation,
+            children,
+        } => PersistentSplitNode::Split {
+            orientation: *orientation,
+            children: children.iter().map(persistent_split_node).collect(),
+        },
+    }
+}
+
+fn runtime_split_node(node: &PersistentSplitNode, windows: &[ManagedWindow]) -> Option<SplitNode> {
+    match node {
+        PersistentSplitNode::Leaf(key) => windows
+            .iter()
+            .find(|window| key.matches_runtime(&window.key()))
+            .map(|window| SplitNode::Leaf(window.key())),
+        PersistentSplitNode::Split {
+            orientation,
+            children,
+        } => {
+            let children: Vec<SplitNode> = children
+                .iter()
+                .filter_map(|child| runtime_split_node(child, windows))
+                .collect();
+            match children.len() {
+                0 => None,
+                1 => children.into_iter().next(),
+                _ => Some(SplitNode::Split {
+                    orientation: *orientation,
+                    children,
+                }),
+            }
+        }
+    }
+}
+
+fn merge_split_roots(existing: Option<SplitNode>, extra: SplitNode) -> Option<SplitNode> {
+    match existing {
+        None => Some(extra),
+        Some(existing) => Some(SplitNode::Split {
+            orientation: SplitOrientation::Vertical,
+            children: vec![existing, extra],
+        }),
     }
 }
 
@@ -1097,6 +1701,34 @@ fn swap_leaf_keys(node: &mut SplitNode, a: &WindowKey, b: &WindowKey) {
         SplitNode::Split { children, .. } => {
             for child in children {
                 swap_leaf_keys(child, a, b);
+            }
+        }
+    }
+}
+
+fn replace_key_in_split_node(node: &mut SplitNode, previous: &WindowKey, current: &WindowKey) {
+    match node {
+        SplitNode::Leaf(key) if key == previous => *key = current.clone(),
+        SplitNode::Leaf(_) => {}
+        SplitNode::Split { children, .. } => {
+            for child in children {
+                replace_key_in_split_node(child, previous, current);
+            }
+        }
+    }
+}
+
+fn replace_key_in_persistent_split_node(
+    node: &mut PersistentSplitNode,
+    previous: &PersistentWindowKey,
+    current: &PersistentWindowKey,
+) {
+    match node {
+        PersistentSplitNode::Leaf(key) if key == previous => *key = current.clone(),
+        PersistentSplitNode::Leaf(_) => {}
+        PersistentSplitNode::Split { children, .. } => {
+            for child in children {
+                replace_key_in_persistent_split_node(child, previous, current);
             }
         }
     }
@@ -1315,6 +1947,107 @@ unsafe fn tab_click_target() -> id {
     let class = decl.register();
     TARGET = msg_send![class, new];
     TARGET
+}
+
+extern "C" fn status_restart(_: &Object, _: Sel, _: id) {
+    unsafe {
+        match env::current_exe().and_then(|exe| Command::new(exe).spawn().map(|_| ())) {
+            Ok(()) => {
+                eprintln!("i3osx: restarting");
+                let app = NSApplication::sharedApplication(nil);
+                let _: () = msg_send![app, terminate: nil];
+            }
+            Err(error) => eprintln!("i3osx: failed to restart: {}", error),
+        }
+    }
+}
+
+extern "C" fn status_stop(_: &Object, _: Sel, _: id) {
+    unsafe {
+        with_manager(|manager| manager.stop_management());
+    }
+}
+
+extern "C" fn status_open_config(_: &Object, _: Sel, _: id) {
+    ensure_app_files();
+    let path = config_path();
+    match Command::new("open").arg(&path).spawn() {
+        Ok(_) => eprintln!("i3osx: opened config {}", path.display()),
+        Err(error) => eprintln!("i3osx: failed to open config {}: {}", path.display(), error),
+    }
+}
+
+extern "C" fn status_reload_config(_: &Object, _: Sel, _: id) {
+    with_manager(|manager| unsafe {
+        manager.reload_config();
+        manager.refresh();
+    });
+}
+
+unsafe fn status_menu_target() -> id {
+    static mut TARGET: id = nil;
+    if TARGET != nil {
+        return TARGET;
+    }
+
+    let superclass = class!(NSObject);
+    let mut decl = ClassDecl::new("I3OsxStatusMenuTarget", superclass)
+        .expect("I3OsxStatusMenuTarget should only be registered once");
+    decl.add_method(
+        sel!(restart:),
+        status_restart as extern "C" fn(&Object, Sel, id),
+    );
+    decl.add_method(sel!(stop:), status_stop as extern "C" fn(&Object, Sel, id));
+    decl.add_method(
+        sel!(openConfig:),
+        status_open_config as extern "C" fn(&Object, Sel, id),
+    );
+    decl.add_method(
+        sel!(reloadConfig:),
+        status_reload_config as extern "C" fn(&Object, Sel, id),
+    );
+    let class = decl.register();
+    TARGET = msg_send![class, new];
+    TARGET
+}
+
+unsafe fn install_status_item() {
+    static mut STATUS_ITEM: id = nil;
+    if STATUS_ITEM != nil {
+        return;
+    }
+
+    let status_bar: id = msg_send![class!(NSStatusBar), systemStatusBar];
+    let item: id = msg_send![status_bar, statusItemWithLength: -1.0_f64];
+    let button: id = msg_send![item, button];
+    if button != nil {
+        let _: () = msg_send![button, setTitle: NSString::alloc(nil).init_str("i3")];
+    }
+
+    let menu: id = msg_send![class!(NSMenu), alloc];
+    let menu: id = msg_send![menu, initWithTitle: NSString::alloc(nil).init_str("i3osx")];
+    add_status_menu_item(menu, "Restart", sel!(restart:));
+    add_status_menu_item(menu, "Stop", sel!(stop:));
+    let separator: id = msg_send![class!(NSMenuItem), separatorItem];
+    let _: () = msg_send![menu, addItem: separator];
+    add_status_menu_item(menu, "Open Config", sel!(openConfig:));
+    add_status_menu_item(menu, "Reload Config", sel!(reloadConfig:));
+    let _: () = msg_send![item, setMenu: menu];
+
+    STATUS_ITEM = item;
+}
+
+unsafe fn add_status_menu_item(menu: id, title: &str, action: Sel) {
+    let empty = NSString::alloc(nil).init_str("");
+    let menu_item: id = msg_send![class!(NSMenuItem), alloc];
+    let menu_item: id = msg_send![
+        menu_item,
+        initWithTitle: NSString::alloc(nil).init_str(title)
+        action: action
+        keyEquivalent: empty
+    ];
+    let _: () = msg_send![menu_item, setTarget: status_menu_target()];
+    let _: () = msg_send![menu, addItem: menu_item];
 }
 
 unsafe fn clear_subviews(view: id) {
@@ -1653,6 +2386,162 @@ fn intersection_area(a: Frame, b: Frame) -> f64 {
     width * height
 }
 
+#[derive(Clone, Debug)]
+struct CGWindowSnapshot {
+    window_id: u32,
+    owner_pid: pid_t,
+    title: Option<String>,
+    frame: Frame,
+}
+
+unsafe fn cg_window_snapshots() -> Vec<CGWindowSnapshot> {
+    const K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY: u32 = 1 << 0;
+    const K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS: u32 = 1 << 4;
+
+    let list = CGWindowListCopyWindowInfo(
+        K_CG_WINDOW_LIST_OPTION_ON_SCREEN_ONLY | K_CG_WINDOW_LIST_EXCLUDE_DESKTOP_ELEMENTS,
+        0,
+    );
+    if list.is_null() {
+        return Vec::new();
+    }
+
+    let count = CFArrayGetCount(list as CFArrayRef);
+    let mut snapshots = Vec::new();
+
+    for index in 0..count {
+        let dict = CFArrayGetValueAtIndex(list as CFArrayRef, index) as id;
+        if dict == nil {
+            continue;
+        }
+
+        let layer = nsdict_i64(dict, "kCGWindowLayer").unwrap_or_default();
+        if layer != 0 {
+            continue;
+        }
+
+        let Some(window_id) =
+            nsdict_i64(dict, "kCGWindowNumber").and_then(|value| u32::try_from(value).ok())
+        else {
+            continue;
+        };
+        let Some(owner_pid) = nsdict_i64(dict, "kCGWindowOwnerPID").map(|value| value as pid_t)
+        else {
+            continue;
+        };
+        let Some(frame) = nsdict_bounds(dict, "kCGWindowBounds") else {
+            continue;
+        };
+
+        snapshots.push(CGWindowSnapshot {
+            window_id,
+            owner_pid,
+            title: nsdict_string(dict, "kCGWindowName"),
+            frame,
+        });
+    }
+
+    CFRelease(list as CFTypeRef);
+    snapshots
+}
+
+fn cg_window_id_for(
+    snapshots: &[CGWindowSnapshot],
+    pid: pid_t,
+    frame: Frame,
+    title: &str,
+) -> Option<u32> {
+    snapshots
+        .iter()
+        .filter(|snapshot| snapshot.owner_pid == pid)
+        .filter_map(|snapshot| {
+            let frame_score = frame_delta(snapshot.frame, frame);
+            let title_matches = snapshot.title.as_deref() == Some(title);
+            let overlap = intersection_area(snapshot.frame, frame);
+            let min_area = (snapshot.frame.width * snapshot.frame.height)
+                .min(frame.width * frame.height)
+                .max(1.0);
+            let strong_frame_match = overlap / min_area >= 0.65 || frame_score <= 80.0;
+
+            if !title_matches && !strong_frame_match {
+                return None;
+            }
+
+            let score = if title_matches {
+                frame_score - 10_000.0
+            } else {
+                frame_score
+            };
+            Some((score, snapshot.window_id))
+        })
+        .min_by(|(left, _), (right, _)| left.total_cmp(right))
+        .map(|(_, window_id)| window_id)
+}
+
+fn frame_delta(a: Frame, b: Frame) -> f64 {
+    (a.x - b.x).abs() + (a.y - b.y).abs() + (a.width - b.width).abs() + (a.height - b.height).abs()
+}
+
+fn chrome_bucket(pid: pid_t, bundle_id: Option<&String>) -> (pid_t, Option<String>) {
+    (pid, bundle_id.cloned())
+}
+
+fn chrome_identity_counts(
+    identities: &[ChromeIdentity],
+) -> HashMap<(pid_t, Option<String>), usize> {
+    let mut counts = HashMap::new();
+    for identity in identities {
+        *counts
+            .entry(chrome_bucket(
+                identity.key.pid,
+                identity.key.bundle_id.as_ref(),
+            ))
+            .or_insert(0) += 1;
+    }
+    counts
+}
+
+fn managed_window_counts(windows: &[ManagedWindow]) -> HashMap<(pid_t, Option<String>), usize> {
+    let mut counts = HashMap::new();
+    for window in windows {
+        *counts
+            .entry(chrome_bucket(window.pid, window.bundle_id.as_ref()))
+            .or_insert(0) += 1;
+    }
+    counts
+}
+
+fn same_chrome_candidate(previous: &ChromeIdentity, current: &ManagedWindow) -> bool {
+    if previous.key.pid != current.pid || previous.key.bundle_id != current.bundle_id {
+        return false;
+    }
+
+    let overlap = intersection_area(previous.frame, current.frame);
+    let min_area = (previous.frame.width * previous.frame.height)
+        .min(current.frame.width * current.frame.height)
+        .max(1.0);
+    let overlap_ratio = overlap / min_area;
+    let delta = frame_delta(previous.frame, current.frame);
+
+    overlap_ratio >= 0.82 || delta <= 80.0
+}
+
+fn chrome_match_score(previous: &ChromeIdentity, current: &ManagedWindow) -> f64 {
+    let mut score = frame_delta(previous.frame, current.frame);
+    if previous.key.title == current.title {
+        score -= 1_000.0;
+    }
+    if previous.key.window_id == current.window_id {
+        score -= 10_000.0;
+    }
+    score
+}
+
+unsafe fn window_id_for_ax_window(pid: pid_t, frame: Frame, title: &str) -> Option<u32> {
+    let snapshots = cg_window_snapshots();
+    cg_window_id_for(&snapshots, pid, frame, title)
+}
+
 unsafe fn main_screen_height() -> f64 {
     let screens: id = msg_send![class!(NSScreen), screens];
     let count: usize = msg_send![screens, count];
@@ -1667,11 +2556,15 @@ unsafe fn main_screen_height() -> f64 {
     max_y
 }
 
-unsafe fn discover_windows(floating_windows: &HashSet<WindowKey>) -> Vec<ManagedWindow> {
+unsafe fn discover_windows(
+    config: &AppConfig,
+    floating_windows: &HashSet<PersistentWindowKey>,
+) -> Vec<ManagedWindow> {
     let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
     let apps: id = msg_send![workspace, runningApplications];
     let count: usize = msg_send![apps, count];
     let current_pid = std::process::id() as pid_t;
+    let cg_windows = cg_window_snapshots();
     let mut windows = Vec::new();
 
     for index in 0..count {
@@ -1682,6 +2575,9 @@ unsafe fn discover_windows(floating_windows: &HashSet<WindowKey>) -> Vec<Managed
         if pid == current_pid || policy != 0 {
             continue;
         }
+
+        let bundle_id = app_bundle_id(app);
+        let app_display_name = app_name(app);
 
         let app_ax = AXUIElementCreateApplication(pid);
         if app_ax.is_null() {
@@ -1714,19 +2610,32 @@ unsafe fn discover_windows(floating_windows: &HashSet<WindowKey>) -> Vec<Managed
 
             let title = ax_string_value(element, "AXTitle")
                 .filter(|title| !title.is_empty())
-                .or_else(|| app_name(app))
+                .or_else(|| app_display_name.clone())
                 .unwrap_or_else(|| "Untitled".to_string());
-            let key = WindowKey {
-                pid,
+            let window_id = cg_window_id_for(&cg_windows, pid, frame, &title);
+            let persistent_key = PersistentWindowKey {
+                bundle_id: bundle_id.clone(),
+                window_id,
                 title: title.clone(),
             };
-            if floating_windows.contains(&key) {
+            if floating_windows.contains(&persistent_key) {
                 continue;
+            }
+            match rule_action_for_window(
+                config,
+                bundle_id.as_deref(),
+                app_display_name.as_deref(),
+                &title,
+            ) {
+                Some(RuleAction::Ignore) | Some(RuleAction::Floating) => continue,
+                Some(RuleAction::Manage) | None => {}
             }
 
             CFRetain(element as CFTypeRef);
             windows.push(ManagedWindow {
                 pid,
+                bundle_id: bundle_id.clone(),
+                window_id,
                 title,
                 frame,
                 element,
@@ -1781,12 +2690,15 @@ unsafe fn discover_frontmost_window() -> Option<ManagedWindow> {
 
     let element = value as AXUIElementRef;
     let frame = ax_frame(element).unwrap_or_default();
+    let title = ax_string_value(element, "AXTitle")
+        .filter(|title| !title.is_empty())
+        .or_else(|| app_name(app))
+        .unwrap_or_else(|| "Untitled".to_string());
     Some(ManagedWindow {
         pid,
-        title: ax_string_value(element, "AXTitle")
-            .filter(|title| !title.is_empty())
-            .or_else(|| app_name(app))
-            .unwrap_or_else(|| "Untitled".to_string()),
+        bundle_id: app_bundle_id(app),
+        window_id: window_id_for_ax_window(pid, frame, &title),
+        title,
         frame,
         element,
         manager_index: 0,
@@ -1812,9 +2724,13 @@ unsafe fn discover_focused_window() -> Option<ManagedWindow> {
     let _ = AXUIElementGetPid(element, &mut pid);
 
     let frame = ax_frame(element).unwrap_or_default();
+    let bundle_id = running_app_bundle_id(pid);
+    let title = ax_string_value(element, "AXTitle").unwrap_or_else(|| "Untitled".to_string());
     Some(ManagedWindow {
         pid,
-        title: ax_string_value(element, "AXTitle").unwrap_or_else(|| "Untitled".to_string()),
+        bundle_id,
+        window_id: window_id_for_ax_window(pid, frame, &title),
+        title,
         frame,
         element,
         manager_index: 0,
@@ -1825,12 +2741,8 @@ unsafe fn is_real_window(element: AXUIElementRef) -> bool {
     ax_string_value(element, "AXRole").as_deref() == Some("AXWindow")
 }
 
-unsafe fn is_tilable_window(app: id, element: AXUIElementRef) -> bool {
+unsafe fn is_tilable_window(_app: id, element: AXUIElementRef) -> bool {
     if !is_real_window(element) {
-        return false;
-    }
-
-    if is_excluded_application(app) {
         return false;
     }
 
@@ -1848,26 +2760,36 @@ unsafe fn is_tilable_window(app: id, element: AXUIElementRef) -> bool {
     ax_attribute_settable(element, "AXPosition") && ax_attribute_settable(element, "AXSize")
 }
 
-unsafe fn is_excluded_application(app: id) -> bool {
-    let bundle_id = app_bundle_id(app).unwrap_or_default();
-    let name = app_name(app).unwrap_or_default();
-
-    matches!(
-        bundle_id.as_str(),
-        "com.apple.finder"
-            | "com.apple.systempreferences"
-            | "com.apple.systemsettings"
-            | "com.apple.notificationcenter"
-            | "com.apple.dock"
-            | "com.apple.controlcenter"
-    ) || matches!(
-        name.as_str(),
-        "Finder"
-            | "System Settings"
-            | "System Preferences"
-            | "Notification Center"
-            | "Control Center"
-    )
+fn rule_action_for_window(
+    config: &AppConfig,
+    bundle_id: Option<&str>,
+    app_name: Option<&str>,
+    title: &str,
+) -> Option<RuleAction> {
+    config.rules.iter().rev().find_map(|rule| {
+        if rule
+            .bundle_id
+            .as_deref()
+            .is_some_and(|expected| Some(expected) != bundle_id)
+        {
+            return None;
+        }
+        if rule
+            .app_name
+            .as_deref()
+            .is_some_and(|expected| Some(expected) != app_name)
+        {
+            return None;
+        }
+        if rule
+            .title_contains
+            .as_deref()
+            .is_some_and(|needle| !title.contains(needle))
+        {
+            return None;
+        }
+        Some(rule.action)
+    })
 }
 
 unsafe fn ax_attribute_settable(element: AXUIElementRef, attribute: &str) -> bool {
@@ -1985,6 +2907,12 @@ unsafe fn ax_bool(element: AXUIElementRef, attribute: &str) -> Option<bool> {
     let result = CFBooleanGetValue(value as CFBooleanRef) != 0;
     CFRelease(value);
     Some(result)
+}
+
+unsafe fn running_app_bundle_id(pid: pid_t) -> Option<String> {
+    let app: id =
+        msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
+    if app == nil { None } else { app_bundle_id(app) }
 }
 
 unsafe fn app_bundle_id(app: id) -> Option<String> {
@@ -2461,6 +3389,7 @@ fn main() {
                 manager.windows.len()
             );
         });
+        install_status_item();
         install_hotkeys();
         install_focus_change_monitors();
         install_refresh_timer();
