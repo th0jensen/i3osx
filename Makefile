@@ -12,6 +12,7 @@ build:
 
 install: build
 	launchctl bootout gui/$(UID) "$(PLIST)" 2>/dev/null || true
+	pkill -x spacebar 2>/dev/null || true
 	pkill -x i3osx 2>/dev/null || true
 	mkdir -p "$(APP_SUPPORT)" "$(HOME)/Library/LaunchAgents"
 	install -m 755 target/release/i3osx "$(BIN)"
@@ -42,6 +43,7 @@ install: build
 
 uninstall:
 	launchctl bootout gui/$(UID) "$(PLIST)" 2>/dev/null || true
+	pkill -x spacebar 2>/dev/null || true
 	pkill -x i3osx 2>/dev/null || true
 	rm -f "$(PLIST)" "$(BIN)"
 
@@ -50,6 +52,7 @@ restart:
 
 stop:
 	launchctl bootout gui/$(UID) "$(PLIST)" 2>/dev/null || true
+	pkill -x spacebar 2>/dev/null || true
 	pkill -x i3osx 2>/dev/null || true
 
 status:
@@ -63,6 +66,7 @@ logs:
 
 reset-accessibility:
 	launchctl bootout gui/$(UID) "$(PLIST)" 2>/dev/null || true
+	pkill -x spacebar 2>/dev/null || true
 	pkill -x i3osx 2>/dev/null || true
 	tccutil reset Accessibility
 
