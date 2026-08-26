@@ -30,7 +30,6 @@ pub(crate) struct Frame {
 #[derive(Clone, Copy)]
 pub(crate) struct ScreenInfo {
     pub(crate) display_id: u32,
-    pub(crate) is_primary: bool,
     pub(crate) frame: Frame,
     pub(crate) physical_frame: Frame,
 }
@@ -70,6 +69,7 @@ pub(crate) enum SplitNode {
     Split {
         orientation: SplitOrientation,
         children: Vec<SplitNode>,
+        weights: Vec<f64>,
     },
 }
 
@@ -455,15 +455,22 @@ impl ManagedWindow {
             && (self.frame.height - other.frame.height).abs() < 10.0
     }
 
+    pub(crate) fn same_ax_window(&self, other: &ManagedWindow) -> bool {
+        self.pid == other.pid && unsafe { ax_elements_equal(self.element, other.element) }
+    }
+
     pub(crate) fn same_window(&self, other: &ManagedWindow) -> bool {
         if self.pid != other.pid {
             return false;
         }
-
-        match (self.window_id, other.window_id) {
-            (Some(left), Some(right)) => left == right,
-            _ => unsafe { ax_elements_equal(self.element, other.element) },
+        if matches!(
+            (self.window_id, other.window_id),
+            (Some(left), Some(right)) if left == right
+        ) {
+            return true;
         }
+
+        self.same_ax_window(other)
     }
 
     pub(crate) fn key(&self) -> WindowKey {
@@ -473,5 +480,41 @@ impl ManagedWindow {
             window_id: self.window_id,
             title: self.title.clone(),
         }
+    }
+}
+
+#[cfg(test)]
+mod window_identity_tests {
+    use super::*;
+    use std::mem::ManuallyDrop;
+
+    fn window(window_id: u32, title: &str, element: AXUIElementRef) -> ManuallyDrop<ManagedWindow> {
+        ManuallyDrop::new(ManagedWindow {
+            pid: 42,
+            bundle_id: Some("dev.zed.Zed".to_string()),
+            window_id: Some(window_id),
+            title: title.to_string(),
+            frame: Frame::default(),
+            element,
+            manager_index: 0,
+        })
+    }
+
+    #[test]
+    fn native_window_key_identity_ignores_title_changes() {
+        let before = window(10, "Old project — Zed", 1_usize as AXUIElementRef);
+        let after = window(10, "New project — Zed", 2_usize as AXUIElementRef);
+
+        assert_eq!(before.key(), after.key());
+    }
+
+    #[test]
+    fn stable_ax_window_identity_survives_title_and_cg_id_changes() {
+        let element = 1_usize as AXUIElementRef;
+        let before = window(10, "Old project — Zed", element);
+        let after = window(11, "New project — Zed", element);
+
+        assert!(before.same_ax_window(&after));
+        assert!(before.same_window(&after));
     }
 }

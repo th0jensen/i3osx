@@ -2,13 +2,13 @@ use crate::model::{Frame, ScreenInfo};
 use crate::native::*;
 use crate::overlay::{
     clear_subviews, i3_focused_background, i3_focused_border, i3_focused_text,
-    i3_unfocused_background, i3_unfocused_border, i3_unfocused_text, set_centered_tab_title,
-    tab_title_font,
+    i3_unfocused_background, i3_unfocused_border, i3_unfocused_text,
+    set_centered_tab_title_with_baseline, tab_title_font,
 };
 use block::ConcreteBlock;
 use cocoa::base::{NO, YES, id, nil};
 use cocoa::foundation::{NSPoint, NSRect, NSSize, NSString};
-use libc::{c_char, c_int};
+use libc::{AF_INET, c_char, c_int, freeifaddrs, getifaddrs, ifaddrs, sockaddr_in};
 use objc::{class, msg_send, sel, sel_impl};
 use std::cell::RefCell;
 use std::env;
@@ -18,9 +18,22 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const DEFAULT_HEIGHT: f64 = 26.0;
+const SPACE_BUTTON_WIDTH: f64 = 23.0;
+const WIDE_SPACE_BUTTON_WIDTH: f64 = 29.0;
+const SPACE_TEXT_BASELINE_OFFSET: f64 = -1.0;
+const STATUS_TEXT_BASELINE_OFFSET: f64 = -2.0;
 const STATUS_HORIZONTAL_PADDING: f64 = 2.0;
 const STATUS_SEPARATOR_WIDTH: f64 = 7.0;
 const STATUS_REFRESH_INTERVAL: f64 = 5.0;
+
+unsafe fn spacebar_font() -> id {
+    static mut FONT: id = nil;
+    if FONT == nil {
+        FONT = msg_send![tab_title_font(), fontWithSize: 12.0_f64];
+        let _: id = msg_send![FONT, retain];
+    }
+    FONT
+}
 
 #[repr(C)]
 #[derive(Clone, Copy, Default)]
@@ -89,6 +102,34 @@ fn battery_design_percent(current_capacity_mah: u32, design_capacity_mah: u32) -
     )
 }
 
+fn get_tailscale_ip() -> Option<String> {
+    unsafe {
+        let mut ifap: *mut ifaddrs = std::ptr::null_mut();
+        if getifaddrs(&mut ifap) != 0 {
+            return None;
+        }
+        let mut result = None;
+        let mut cur = ifap;
+        while !cur.is_null() {
+            let addr = (*cur).ifa_addr;
+            if !addr.is_null() && (*addr).sa_family == AF_INET as u8 {
+                let sin = addr as *const sockaddr_in;
+                let octets = (*sin).sin_addr.s_addr.to_ne_bytes();
+                if octets[0] == 100 && (octets[1] & 0xc0) == 64 {
+                    result = Some(format!(
+                        "{}.{}.{}.{}",
+                        octets[0], octets[1], octets[2], octets[3]
+                    ));
+                    break;
+                }
+            }
+            cur = (*cur).ifa_next;
+        }
+        freeifaddrs(ifap);
+        result
+    }
+}
+
 unsafe fn update_status_state() -> StatusRenderState {
     let mut snapshot = StatusSnapshot::default();
     spacebar_embedded_status_snapshot(&mut snapshot);
@@ -117,9 +158,15 @@ unsafe fn status_text_field(text: &str, color: id, frame: NSRect) -> id {
     let button: id = msg_send![button, initWithFrame: frame];
     let _: () = msg_send![button, setBordered: NO];
     let _: () = msg_send![button, setEnabled: YES];
-    let _: () = msg_send![button, setFont: tab_title_font()];
+    let _: () = msg_send![button, setFont: spacebar_font()];
     let _: () = msg_send![button, setAlignment: 1_i64];
-    set_centered_tab_title(button, text, tab_title_font(), color);
+    set_centered_tab_title_with_baseline(
+        button,
+        text,
+        spacebar_font(),
+        color,
+        STATUS_TEXT_BASELINE_OFFSET,
+    );
     let _: () = msg_send![button, setContentTintColor: color];
     button
 }
@@ -206,13 +253,17 @@ unsafe fn render_panel(panel: &SpacebarPanel, screen: ScreenInfo, state: StatusR
 
     let mut left = 0.0;
     for (index, active) in display_space_indices(screen.display_id) {
-        let width = if index >= 10 { 34.0 } else { 28.0 };
+        let width = if index >= 10 {
+            WIDE_SPACE_BUTTON_WIDTH
+        } else {
+            SPACE_BUTTON_WIDTH
+        };
         let button: id = msg_send![class!(NSButton), alloc];
         let button: id = msg_send![button, initWithFrame: NSRect::new(NSPoint::new(left, 0.0), NSSize::new(width, DEFAULT_HEIGHT))];
         let title = NSString::alloc(nil).init_str(&index.to_string());
         let _: () = msg_send![button, setTitle: title];
         let _: () = msg_send![title, release];
-        let _: () = msg_send![button, setFont: tab_title_font()];
+        let _: () = msg_send![button, setFont: spacebar_font()];
         let _: () = msg_send![button, setBordered: NO];
         let _: () = msg_send![button, setEnabled: YES];
         let _: () = msg_send![button, setWantsLayer: YES];
@@ -237,7 +288,13 @@ unsafe fn render_panel(panel: &SpacebarPanel, screen: ScreenInfo, state: StatusR
         let _: () = msg_send![layer, setBackgroundColor: background_cg];
         let _: () = msg_send![layer, setBorderColor: border_cg];
         let _: () = msg_send![layer, setBorderWidth: 1.0_f64];
-        set_centered_tab_title(button, &index.to_string(), tab_title_font(), text);
+        set_centered_tab_title_with_baseline(
+            button,
+            &index.to_string(),
+            spacebar_font(),
+            text,
+            SPACE_TEXT_BASELINE_OFFSET,
+        );
         let _: () = msg_send![button, setContentTintColor: text];
         let _: () = msg_send![panel.content, addSubview: button];
         let _: () = msg_send![button, release];
@@ -255,7 +312,20 @@ unsafe fn render_panel(panel: &SpacebarPanel, screen: ScreenInfo, state: StatusR
         snapshot.battery_current_capacity_mah,
         snapshot.battery_design_capacity_mah,
     );
+    let tailscale_ip = get_tailscale_ip();
     let mut modules: Vec<(String, id)> = Vec::new();
+    modules.push((
+        if let Some(ref ip) = tailscale_ip {
+            format!("Tailscale: {ip}")
+        } else {
+            "Tailscale: down".into()
+        },
+        if tailscale_ip.is_some() {
+            msg_send![class!(NSColor), greenColor]
+        } else {
+            msg_send![class!(NSColor), redColor]
+        },
+    ));
     modules.push((
         if snapshot.cpu_temperature_available != 0 {
             format!("Coffee: {:.0} °C", snapshot.cpu_temperature_celsius)
@@ -674,9 +744,11 @@ mod tests {
     }
 
     #[test]
-    fn status_modules_use_the_same_vertical_bounds_as_workspace_buttons() {
+    fn text_baselines_are_aligned_without_moving_module_frames() {
         let frame = status_frame(10.0, 80.0, DEFAULT_HEIGHT);
 
+        assert_eq!(SPACE_TEXT_BASELINE_OFFSET, -1.0);
+        assert_eq!(STATUS_TEXT_BASELINE_OFFSET, -2.0);
         assert_eq!(frame.origin.y, 0.0);
         assert_eq!(frame.size.height, DEFAULT_HEIGHT);
     }

@@ -11,11 +11,10 @@ mod manager;
 mod model;
 mod native;
 mod overlay;
-mod screensaver;
 mod spacebar;
 use events::{
     MANAGER, install_hotkeys, install_refresh_monitors, install_safety_refresh_timer,
-    install_status_item, schedule_refresh_after, with_manager,
+    install_status_item, with_manager,
 };
 use manager::WindowManager;
 use native::{request_accessibility_trust, show_accessibility_alert};
@@ -44,6 +43,7 @@ fn main() {
             *manager.borrow_mut() = Some(WindowManager::new(bottom_padding));
         });
 
+        install_refresh_monitors();
         with_manager(|manager| {
             manager.refresh();
             eprintln!(
@@ -53,17 +53,7 @@ fn main() {
         });
         install_status_item();
         install_hotkeys();
-        with_manager(|manager| {
-            if manager.screensaver.configured() {
-                screensaver::install_input_tap();
-            }
-        });
-        screensaver::install_timer();
-        install_refresh_monitors();
         install_safety_refresh_timer();
-        schedule_refresh_after(0.25);
-        schedule_refresh_after(1.0);
-        schedule_refresh_after(3.0);
         eprintln!(
             "i3osx: running; use Hyper-Left/Right, Hyper-V/H/T, Hyper-Enter, Hyper-F, or click tabs"
         );

@@ -7,6 +7,7 @@ use block::ConcreteBlock;
 use cocoa::appkit::NSApplication;
 use cocoa::base::{NO, YES, id, nil};
 use cocoa::foundation::NSString;
+use core_foundation::base::{CFRelease, CFRetain, CFTypeRef};
 use core_foundation::string::CFStringRef;
 use libc::{c_long, c_void};
 use objc::declare::ClassDecl;
@@ -46,42 +47,149 @@ pub(crate) const HOTKEY_SPLIT_HORIZONTAL: u32 = 9;
 pub(crate) const HOTKEY_SPLIT_TOGGLE: u32 = 10;
 pub(crate) const HOTKEY_SPLIT_OFF: u32 = 11;
 const SPACE_CHANGE_EVENT_SETTLE_DELAY: f64 = 0.016;
+const AUTOMATED_FRAME_VERIFICATION_INTERVAL: f64 = 1.0 / 120.0;
+const SPLIT_RESIZE_POLL_INTERVAL: f64 = 1.0 / 240.0;
+const EXTERNAL_DRAG_RELEASE_POLL_INTERVAL: f64 = 1.0 / 120.0;
+const EXTERNAL_DRAG_SETTLEMENT_POLL_INTERVAL: f64 = 1.0 / 60.0;
+const EXTERNAL_DRAG_SETTLEMENT_POLL_ATTEMPTS: u8 = 45;
+const SCREEN_TOPOLOGY_POLL_INTERVAL: f64 = 1.0 / 60.0;
+const SCREEN_TOPOLOGY_POLL_ATTEMPTS: u8 = 60;
+const SCREEN_TOPOLOGY_STABLE_SAMPLES: u8 = 2;
 const SPACE_CHANGE_EVENT_RECHECK_ATTEMPTS: u8 = 27;
 const SPACE_CHANGE_FALLBACK_DELAYS: [f64; 2] = [0.2, 0.45];
 thread_local! {
     pub(crate) static MANAGER: RefCell<Option<WindowManager>> = const { RefCell::new(None) };
     static SPACE_CHANGE_RECHECK_GENERATION: Cell<Option<u64>> = const { Cell::new(None) };
+    static SPLIT_RESIZE_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
+    static EXTERNAL_DRAG_RELEASE_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
+    static EXTERNAL_DRAG_SETTLEMENT_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
+    static EXTERNAL_DRAG_SETTLEMENT_ATTEMPTS_REMAINING: Cell<u8> = const { Cell::new(0) };
+    static SCREEN_PARAMETERS_CHANGE_PENDING: Cell<bool> = const { Cell::new(false) };
+    static SCREEN_TOPOLOGY_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
+    static SCREEN_TOPOLOGY_POLL_ATTEMPTS_REMAINING: Cell<u8> = const { Cell::new(0) };
+    static SCREEN_TOPOLOGY_STABLE_STREAK: Cell<u8> = const { Cell::new(0) };
+    static LAST_SCREEN_TOPOLOGY: RefCell<Option<DisplayTopologyFingerprint>> = const { RefCell::new(None) };
 }
 
-pub(crate) fn with_manager<F>(f: F)
+fn mark_screen_parameters_changed() {
+    SCREEN_PARAMETERS_CHANGE_PENDING.with(|pending| pending.set(true));
+}
+
+pub(crate) fn take_screen_parameters_change_pending() -> bool {
+    SCREEN_PARAMETERS_CHANGE_PENDING.with(|pending| pending.replace(false))
+}
+
+fn next_screen_topology_streak(
+    previous: Option<&DisplayTopologyFingerprint>,
+    current: &DisplayTopologyFingerprint,
+    streak: u8,
+) -> u8 {
+    if previous == Some(current) {
+        streak.saturating_add(1)
+    } else {
+        1
+    }
+}
+
+pub(crate) fn with_manager<F>(f: F) -> bool
 where
     F: FnOnce(&mut WindowManager),
 {
     MANAGER.with(|manager| {
         let Ok(mut borrowed) = manager.try_borrow_mut() else {
-            return;
+            // Native AX calls can synchronously re-enter this callback. Coalesce the missed event
+            // onto the next run loop instead of losing focus/layout reconciliation.
+            unsafe { schedule_refresh_next_run_loop() };
+            return false;
         };
-        if let Some(manager) = borrowed.as_mut() {
-            f(manager);
-        }
-    });
+        let Some(manager) = borrowed.as_mut() else {
+            return false;
+        };
+        f(manager);
+        true
+    })
 }
 
 pub(crate) unsafe extern "C" fn ax_observer_callback(
     _: AXObserverRef,
-    _: AXUIElementRef,
+    element: AXUIElementRef,
     notification: CFStringRef,
     _: *mut c_void,
 ) {
     unsafe {
-        if cf_string_to_string(notification)
+        let notification = cf_string_to_string(notification);
+        let focus_notification = notification
             .as_deref()
-            .is_some_and(is_space_change_focus_notification)
-        {
+            .is_some_and(is_space_change_focus_notification);
+        if focus_notification {
             schedule_pending_fullscreen_space_change_recheck();
         }
-        schedule_refresh_after(0.01);
+
+        let geometry_notification = matches!(
+            notification.as_deref(),
+            Some("AXWindowMoved" | "AXWindowResized")
+        );
+        let title_notification = notification.as_deref() == Some("AXTitleChanged");
+        let destroyed_notification = notification.as_deref() == Some("AXUIElementDestroyed");
+        if geometry_notification && managed_ax_geometry_write_active() {
+            // Automated writes already own a persistent target and post-batch verification.
+            // Suppress only their synchronous callbacks so they cannot trigger full discovery.
+            return;
+        }
+        let mut refresh_needed = true;
+        let manager_reached = with_manager(|manager| {
+            if title_notification && manager.handle_title_changed(element) {
+                refresh_needed = false;
+                return;
+            }
+            if destroyed_notification {
+                manager.handle_window_destroyed(element);
+                return;
+            }
+            if geometry_notification && manager.external_window_drag_settlement_pending() {
+                manager.finish_external_window_drag_settlement();
+                return;
+            }
+            if geometry_notification && manager.external_window_drag_active() {
+                manager.observe_external_window_drag_geometry();
+                refresh_needed = false;
+                return;
+            }
+            if manager.split_resize_active() {
+                if geometry_notification {
+                    manager.confirm_split_resize_dragged_window(element);
+                }
+                refresh_needed = false;
+                return;
+            }
+            if geometry_notification && manager.geometry_notification_matches_cached(element) {
+                refresh_needed = false;
+            }
+        });
+        if !manager_reached && destroyed_notification {
+            schedule_destroyed_window_reconciliation(element);
+        } else if refresh_needed {
+            schedule_refresh_next_run_loop();
+        }
     }
+}
+
+unsafe fn schedule_destroyed_window_reconciliation(element: AXUIElementRef) {
+    CFRetain(element as CFTypeRef);
+    let block = ConcreteBlock::new(move |_: id| {
+        with_manager(|manager| unsafe { manager.handle_window_destroyed(element) });
+        unsafe {
+            CFRelease(element as CFTypeRef);
+            schedule_refresh_next_run_loop();
+        }
+    })
+    .copy();
+    let _: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: 0.0_f64
+        repeats: NO
+        block: &*block
+    ];
 }
 
 fn is_space_change_focus_notification(notification: &str) -> bool {
@@ -339,8 +447,6 @@ unsafe extern "C" fn carbon_hotkey_handler(
     event: EventRef,
     _: *mut c_void,
 ) -> OSStatus {
-    // Any hotkey use is user activity; reset screensaver idle timer (and dismiss if active).
-
     let mut hotkey_id = EventHotKeyID {
         signature: 0,
         id: 0,
@@ -404,46 +510,6 @@ unsafe extern "C" fn carbon_hotkey_handler(
     }
 
     0
-}
-
-pub(crate) unsafe fn refresh_now_and_after_settle() {
-    with_manager(|manager| manager.refresh());
-    schedule_refresh_after(0.012);
-}
-
-pub(crate) unsafe fn schedule_refresh_after(delay: f64) {
-    thread_local! {
-        static QUICK_REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
-    }
-
-    let coalesce = delay < 0.1;
-    if coalesce
-        && QUICK_REFRESH_PENDING.with(|pending| {
-            if pending.get() {
-                true
-            } else {
-                pending.set(true);
-                false
-            }
-        })
-    {
-        return;
-    }
-
-    let block = ConcreteBlock::new(move |_: id| {
-        if coalesce {
-            QUICK_REFRESH_PENDING.with(|pending| pending.set(false));
-        }
-        with_manager(|manager| unsafe { manager.refresh() });
-    })
-    .copy();
-
-    let _: id = msg_send![
-        class!(NSTimer),
-        scheduledTimerWithTimeInterval: delay
-        repeats: NO
-        block: &*block
-    ];
 }
 
 pub(crate) unsafe fn schedule_menu_bar_recheck() {
@@ -577,17 +643,284 @@ fn should_defer_space_change_fallback(
     wait_for_managed_destination && pending_fullscreen_generation == Some(generation)
 }
 
+unsafe fn start_split_resize_polling() {
+    if SPLIT_RESIZE_POLL_TIMER.with(|timer| timer.get() != nil) {
+        return;
+    }
+    let block = ConcreteBlock::new(|_: id| unsafe {
+        let mut active = false;
+        if let Some(cursor) = current_cursor_position_ax() {
+            with_manager(|manager| active = manager.update_split_resize(cursor));
+        } else {
+            with_manager(|manager| active = manager.split_resize_active());
+        }
+        if !active {
+            stop_split_resize_polling();
+        }
+    })
+    .copy();
+    let timer: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: SPLIT_RESIZE_POLL_INTERVAL
+        repeats: YES
+        block: &*block
+    ];
+    SPLIT_RESIZE_POLL_TIMER.with(|stored| stored.set(timer));
+}
+
+unsafe fn stop_split_resize_polling() {
+    let timer = SPLIT_RESIZE_POLL_TIMER.with(|stored| stored.replace(nil));
+    if timer != nil {
+        let _: () = msg_send![timer, invalidate];
+    }
+}
+
+unsafe fn start_external_drag_release_polling() {
+    if EXTERNAL_DRAG_RELEASE_POLL_TIMER.with(|timer| timer.get() != nil) {
+        return;
+    }
+    let block = ConcreteBlock::new(|_: id| unsafe {
+        let pressed_buttons: usize = msg_send![class!(NSEvent), pressedMouseButtons];
+        if pressed_buttons & 1 != 0 {
+            return;
+        }
+
+        let mut release = None;
+        let mut still_active = true;
+        let manager_reached = with_manager(|manager| {
+            release = manager.end_external_window_drag();
+            still_active = manager.external_window_drag_active();
+        });
+        if manager_reached && !still_active {
+            stop_external_drag_release_polling();
+            if release == Some(true) {
+                schedule_refresh_next_run_loop();
+            } else if release == Some(false) {
+                start_external_drag_settlement_polling();
+            }
+        }
+    })
+    .copy();
+    let timer: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: EXTERNAL_DRAG_RELEASE_POLL_INTERVAL
+        repeats: YES
+        block: &*block
+    ];
+    EXTERNAL_DRAG_RELEASE_POLL_TIMER.with(|stored| stored.set(timer));
+}
+
+unsafe fn stop_external_drag_release_polling() {
+    let timer = EXTERNAL_DRAG_RELEASE_POLL_TIMER.with(|stored| stored.replace(nil));
+    if timer != nil {
+        let _: () = msg_send![timer, invalidate];
+    }
+}
+
+unsafe fn start_external_drag_settlement_polling() {
+    if EXTERNAL_DRAG_SETTLEMENT_POLL_TIMER.with(|timer| timer.get() != nil) {
+        return;
+    }
+    EXTERNAL_DRAG_SETTLEMENT_ATTEMPTS_REMAINING
+        .with(|attempts| attempts.set(EXTERNAL_DRAG_SETTLEMENT_POLL_ATTEMPTS));
+    let block = ConcreteBlock::new(|_: id| unsafe {
+        let mut settled = false;
+        let mut pending = false;
+        let manager_reached = with_manager(|manager| {
+            settled = manager.finish_external_window_drag_settlement_if_geometry_changed();
+            pending = manager.external_window_drag_settlement_pending();
+        });
+        if !manager_reached {
+            return;
+        }
+        if settled {
+            stop_external_drag_settlement_polling();
+            schedule_refresh_next_run_loop();
+            return;
+        }
+        if !pending {
+            stop_external_drag_settlement_polling();
+            return;
+        }
+
+        let attempts_remaining = EXTERNAL_DRAG_SETTLEMENT_ATTEMPTS_REMAINING.with(|attempts| {
+            let remaining = attempts.get().saturating_sub(1);
+            attempts.set(remaining);
+            remaining
+        });
+        if attempts_remaining == 0 {
+            with_manager(|manager| {
+                manager.finish_external_window_drag_settlement();
+            });
+            stop_external_drag_settlement_polling();
+            schedule_refresh_next_run_loop();
+        }
+    })
+    .copy();
+    let timer: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: EXTERNAL_DRAG_SETTLEMENT_POLL_INTERVAL
+        repeats: YES
+        block: &*block
+    ];
+    EXTERNAL_DRAG_SETTLEMENT_POLL_TIMER.with(|stored| stored.set(timer));
+}
+
+unsafe fn stop_external_drag_settlement_polling() {
+    EXTERNAL_DRAG_SETTLEMENT_ATTEMPTS_REMAINING.with(|attempts| attempts.set(0));
+    let timer = EXTERNAL_DRAG_SETTLEMENT_POLL_TIMER.with(|stored| stored.replace(nil));
+    if timer != nil {
+        let _: () = msg_send![timer, invalidate];
+    }
+}
+
+unsafe fn start_screen_topology_settlement_polling() {
+    SCREEN_TOPOLOGY_POLL_ATTEMPTS_REMAINING
+        .with(|attempts| attempts.set(SCREEN_TOPOLOGY_POLL_ATTEMPTS));
+    SCREEN_TOPOLOGY_STABLE_STREAK.with(|streak| streak.set(0));
+    LAST_SCREEN_TOPOLOGY.with(|last| *last.borrow_mut() = None);
+    if SCREEN_TOPOLOGY_POLL_TIMER.with(|timer| timer.get() != nil) {
+        return;
+    }
+
+    let block = ConcreteBlock::new(|_: id| unsafe {
+        let mut sample = None;
+        let mut blocked = true;
+        let manager_reached = with_manager(|manager| {
+            if take_screen_parameters_change_pending() {
+                manager.begin_screen_parameters_change();
+            }
+            blocked = manager.screen_topology_settlement_blocked();
+            if !blocked {
+                sample = Some(display_topology_fingerprint(&manager.windows));
+            }
+        });
+        if !manager_reached {
+            return;
+        }
+
+        let attempts_remaining = SCREEN_TOPOLOGY_POLL_ATTEMPTS_REMAINING.with(|attempts| {
+            let remaining = attempts.get().saturating_sub(1);
+            attempts.set(remaining);
+            remaining
+        });
+        if blocked {
+            if attempts_remaining == 0 {
+                stop_screen_topology_settlement_polling();
+                schedule_refresh_next_run_loop();
+            }
+            return;
+        }
+
+        let Some(sample) = sample else {
+            return;
+        };
+        let all_windows_visible = sample.all_managed_windows_visible();
+        let stable_streak = LAST_SCREEN_TOPOLOGY.with(|last| {
+            let mut last = last.borrow_mut();
+            let next = next_screen_topology_streak(
+                last.as_ref(),
+                &sample,
+                SCREEN_TOPOLOGY_STABLE_STREAK.with(Cell::get),
+            );
+            *last = Some(sample);
+            SCREEN_TOPOLOGY_STABLE_STREAK.with(|streak| streak.set(next));
+            next
+        });
+        if (all_windows_visible && stable_streak >= SCREEN_TOPOLOGY_STABLE_SAMPLES)
+            || attempts_remaining == 0
+        {
+            stop_screen_topology_settlement_polling();
+            with_manager(|manager| manager.refresh());
+        }
+    })
+    .copy();
+    let timer: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: SCREEN_TOPOLOGY_POLL_INTERVAL
+        repeats: YES
+        block: &*block
+    ];
+    SCREEN_TOPOLOGY_POLL_TIMER.with(|stored| stored.set(timer));
+}
+
+unsafe fn stop_screen_topology_settlement_polling() {
+    SCREEN_TOPOLOGY_POLL_ATTEMPTS_REMAINING.with(|attempts| attempts.set(0));
+    SCREEN_TOPOLOGY_STABLE_STREAK.with(|streak| streak.set(0));
+    LAST_SCREEN_TOPOLOGY.with(|last| *last.borrow_mut() = None);
+    let timer = SCREEN_TOPOLOGY_POLL_TIMER.with(|stored| stored.replace(nil));
+    if timer != nil {
+        let _: () = msg_send![timer, invalidate];
+    }
+}
+
+pub(crate) unsafe fn schedule_refresh_next_run_loop() {
+    thread_local! {
+        static REFRESH_PENDING: Cell<bool> = const { Cell::new(false) };
+    }
+    if REFRESH_PENDING.with(|pending| pending.replace(true)) {
+        return;
+    }
+    let block = ConcreteBlock::new(|_: id| {
+        REFRESH_PENDING.with(|pending| pending.set(false));
+        with_manager(|manager| unsafe { manager.refresh() });
+    })
+    .copy();
+    let _: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: 0.0_f64
+        repeats: NO
+        block: &*block
+    ];
+}
+
+pub(crate) unsafe fn schedule_frame_verification_next_run_loop() {
+    thread_local! {
+        static FRAME_VERIFICATION_PENDING: Cell<bool> = const { Cell::new(false) };
+    }
+    if FRAME_VERIFICATION_PENDING.with(|pending| pending.replace(true)) {
+        return;
+    }
+    let block = ConcreteBlock::new(|_: id| {
+        FRAME_VERIFICATION_PENDING.with(|pending| pending.set(false));
+        with_manager(|manager| unsafe { manager.verify_frame_transitions() });
+    })
+    .copy();
+    let _: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: AUTOMATED_FRAME_VERIFICATION_INTERVAL
+        repeats: NO
+        block: &*block
+    ];
+}
+
+unsafe fn schedule_launch_recheck(previous_window_count: usize) {
+    let block = ConcreteBlock::new(move |_: id| {
+        with_manager(|manager| unsafe {
+            if manager.windows.len() == previous_window_count {
+                manager.refresh();
+            }
+        });
+    })
+    .copy();
+    let _: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: 0.05_f64
+        repeats: NO
+        block: &*block
+    ];
+}
+
 pub(crate) unsafe fn install_refresh_monitors() {
     let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
     let workspace_center: id = msg_send![workspace, notificationCenter];
     let refresh_block = ConcreteBlock::new(|_: id| unsafe {
-        refresh_now_and_after_settle();
+        schedule_refresh_next_run_loop();
     })
     .copy();
 
     for notification in [
         "NSWorkspaceDidActivateApplicationNotification",
-        "NSWorkspaceDidLaunchApplicationNotification",
         "NSWorkspaceDidWakeNotification",
     ] {
         let name = NSString::alloc(nil).init_str(notification);
@@ -600,6 +933,24 @@ pub(crate) unsafe fn install_refresh_monitors() {
         ];
         let _: () = msg_send![name, release];
     }
+
+    let launch_name = NSString::alloc(nil).init_str("NSWorkspaceDidLaunchApplicationNotification");
+    let launch_block = ConcreteBlock::new(|_: id| unsafe {
+        let mut previous_window_count = 0;
+        with_manager(|manager| previous_window_count = manager.windows.len());
+        schedule_refresh_next_run_loop();
+        schedule_launch_recheck(previous_window_count);
+    })
+    .copy();
+    let _: id = msg_send![
+        workspace_center,
+        addObserverForName: launch_name
+        object: nil
+        queue: nil
+        usingBlock: &*launch_block
+    ];
+    let _: () = msg_send![launch_name, release];
+    Box::leak(Box::new(launch_block));
 
     let space_name = NSString::alloc(nil).init_str("NSWorkspaceActiveSpaceDidChangeNotification");
     let space_block = ConcreteBlock::new(|_: id| unsafe {
@@ -625,9 +976,9 @@ pub(crate) unsafe fn install_refresh_monitors() {
     let app_center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
     let screen_name =
         NSString::alloc(nil).init_str("NSApplicationDidChangeScreenParametersNotification");
-    let screen_block = ConcreteBlock::new(|_: id| unsafe {
-        with_manager(|manager| manager.screensaver_display_topology_changed());
-        refresh_now_and_after_settle();
+    let screen_block = ConcreteBlock::new(|_: id| {
+        mark_screen_parameters_changed();
+        start_screen_topology_settlement_polling();
     })
     .copy();
     let _: id = msg_send![
@@ -644,11 +995,8 @@ pub(crate) unsafe fn install_refresh_monitors() {
     let termination_name =
         NSString::alloc(nil).init_str("NSWorkspaceDidTerminateApplicationNotification");
     let termination_block = ConcreteBlock::new(|_: id| unsafe {
-        with_manager(|manager| {
-            manager.remove_ax_observers_for_terminated_apps();
-            manager.refresh();
-        });
-        schedule_refresh_after(0.012);
+        with_manager(|manager| manager.remove_ax_observers_for_terminated_apps());
+        schedule_refresh_next_run_loop();
     })
     .copy();
     let _: id = msg_send![
@@ -661,14 +1009,66 @@ pub(crate) unsafe fn install_refresh_monitors() {
     let _: () = msg_send![termination_name, release];
     Box::leak(Box::new(termination_block));
 
-    let event_mask =
-        NS_EVENT_MASK_LEFT_MOUSE_DOWN | NS_EVENT_MASK_RIGHT_MOUSE_DOWN | NS_EVENT_MASK_MOUSE_MOVED;
+    let event_mask = NS_EVENT_MASK_LEFT_MOUSE_DOWN
+        | NS_EVENT_MASK_LEFT_MOUSE_UP
+        | NS_EVENT_MASK_LEFT_MOUSE_DRAGGED
+        | NS_EVENT_MASK_RIGHT_MOUSE_DOWN
+        | NS_EVENT_MASK_MOUSE_MOVED;
     let event_block = ConcreteBlock::new(|event: id| unsafe {
         let event_type: u64 = msg_send![event, type];
-        if event_type == NS_EVENT_TYPE_MOUSE_MOVED {
-            schedule_menu_bar_recheck();
-        } else {
-            refresh_now_and_after_settle();
+        match event_type {
+            NS_EVENT_TYPE_LEFT_MOUSE_DOWN => {
+                let mut captured = false;
+                if let Some(cursor) = event_cursor_position_ax(event) {
+                    with_manager(|manager| captured = manager.begin_split_resize(cursor));
+                }
+                if captured {
+                    start_split_resize_polling();
+                }
+            }
+            NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED => {
+                let cursor = event_cursor_position_ax(event);
+                let mut external_drag_active = false;
+                with_manager(|manager| {
+                    if manager.split_resize_active() {
+                        if let Some(cursor) = cursor {
+                            manager.update_split_resize(cursor);
+                        }
+                    } else {
+                        manager.begin_external_window_drag();
+                        external_drag_active = manager.external_window_drag_active();
+                    }
+                });
+                if external_drag_active {
+                    start_external_drag_release_polling();
+                }
+            }
+            NS_EVENT_TYPE_LEFT_MOUSE_UP => {
+                stop_split_resize_polling();
+                let mut external_drag_release = None;
+                let mut split_resize_ended = false;
+                if let Some(cursor) = event_cursor_position_ax(event) {
+                    with_manager(|manager| {
+                        external_drag_release = manager.end_external_window_drag();
+                        split_resize_ended = manager.end_split_resize(cursor);
+                    });
+                } else {
+                    with_manager(|manager| {
+                        external_drag_release = manager.end_external_window_drag();
+                        split_resize_ended = manager.cancel_split_resize();
+                    });
+                }
+                if external_drag_release.is_some() {
+                    stop_external_drag_release_polling();
+                }
+                if external_drag_release == Some(true) || split_resize_ended {
+                    schedule_refresh_next_run_loop();
+                } else if external_drag_release == Some(false) {
+                    start_external_drag_settlement_polling();
+                }
+            }
+            NS_EVENT_TYPE_MOUSE_MOVED => schedule_menu_bar_recheck(),
+            _ => schedule_refresh_next_run_loop(),
         }
     })
     .copy();
@@ -678,21 +1078,6 @@ pub(crate) unsafe fn install_refresh_monitors() {
         handler: &*event_block
     ];
     Box::leak(Box::new(event_block));
-
-    let terminate_name = NSString::alloc(nil).init_str("NSApplicationWillTerminateNotification");
-    let terminate_block = ConcreteBlock::new(|_: id| unsafe {
-        with_manager(|manager| manager.shutdown_screensaver());
-    })
-    .copy();
-    let _: id = msg_send![
-        app_center,
-        addObserverForName: terminate_name
-        object: nil
-        queue: nil
-        usingBlock: &*terminate_block
-    ];
-    let _: () = msg_send![terminate_name, release];
-    Box::leak(Box::new(terminate_block));
 }
 
 pub(crate) unsafe fn install_safety_refresh_timer() {
@@ -716,6 +1101,29 @@ pub(crate) unsafe fn install_safety_refresh_timer() {
 #[cfg(test)]
 mod space_change_event_tests {
     use super::*;
+
+    #[test]
+    fn screen_parameter_changes_remain_pending_until_consumed() {
+        let _ = take_screen_parameters_change_pending();
+        mark_screen_parameters_changed();
+        mark_screen_parameters_changed();
+
+        assert!(take_screen_parameters_change_pending());
+        assert!(!take_screen_parameters_change_pending());
+    }
+
+    #[test]
+    fn topology_settlement_requires_consecutive_equivalent_samples() {
+        let sample = DisplayTopologyFingerprint::default();
+        let changed = DisplayTopologyFingerprint {
+            screens: vec![(1, [0; 4], [0; 4])],
+            ..DisplayTopologyFingerprint::default()
+        };
+
+        assert_eq!(next_screen_topology_streak(None, &sample, 0), 1);
+        assert_eq!(next_screen_topology_streak(Some(&sample), &sample, 1), 2);
+        assert_eq!(next_screen_topology_streak(Some(&sample), &changed, 2), 1);
+    }
 
     #[test]
     fn focus_events_trigger_fast_space_change_rechecks() {

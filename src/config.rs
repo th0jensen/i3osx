@@ -18,10 +18,6 @@ pub(crate) struct AppConfig {
 pub(crate) struct GeneralConfig {
     #[serde(default = "default_ghostty_toggle_script")]
     pub(crate) ghostty_toggle_script: String,
-    #[serde(default)]
-    pub(crate) screensaver_timeout: u64,
-    #[serde(default)]
-    pub(crate) screensaver_command: String,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -48,6 +44,8 @@ pub(crate) struct PersistentState {
     pub(crate) tab_order: Vec<PersistentWindowKey>,
     #[serde(default)]
     pub(crate) split_roots: Vec<Option<PersistentSplitNode>>,
+    #[serde(default)]
+    pub(crate) split_forests: Vec<Vec<PersistentSplitNode>>,
 }
 
 #[derive(Clone, Debug, Eq, Deserialize, Serialize)]
@@ -64,6 +62,8 @@ pub(crate) enum PersistentSplitNode {
     Split {
         orientation: SplitOrientation,
         children: Vec<PersistentSplitNode>,
+        #[serde(default)]
+        weights: Option<Vec<f64>>,
     },
 }
 
@@ -80,8 +80,6 @@ impl Default for GeneralConfig {
     fn default() -> Self {
         Self {
             ghostty_toggle_script: default_ghostty_toggle_script(),
-            screensaver_timeout: 0,
-            screensaver_command: String::new(),
         }
     }
 }
@@ -131,6 +129,12 @@ pub(crate) fn default_rules() -> Vec<WindowRule> {
         WindowRule {
             action: RuleAction::Ignore,
             bundle_id: Some("com.apple.controlcenter".to_string()),
+            app_name: None,
+            title_contains: None,
+        },
+        WindowRule {
+            action: RuleAction::Manage,
+            bundle_id: Some("com.valvesoftware.steam.helper".to_string()),
             app_name: None,
             title_contains: None,
         },
@@ -296,24 +300,11 @@ mod config_tests {
     use super::*;
 
     #[test]
-    fn screensaver_defaults_to_disabled() {
-        let config: AppConfig = toml::from_str("").unwrap();
-        assert_eq!(config.general.screensaver_timeout, 0);
-        assert!(config.general.screensaver_command.is_empty());
-    }
-
-    #[test]
-    fn screensaver_accepts_seconds_and_an_arbitrary_shell_command() {
-        let config: AppConfig = toml::from_str(
-            r#"
-            [general]
-            screensaver_timeout = 300
-            screensaver_command = "cmatrix -b | cat"
-            "#,
-        )
-        .unwrap();
-        assert_eq!(config.general.screensaver_timeout, 300);
-        assert_eq!(config.general.screensaver_command, "cmatrix -b | cat");
+    fn default_rules_manage_the_steam_helper_accessory_app() {
+        assert!(default_rules().iter().any(|rule| {
+            rule.action == RuleAction::Manage
+                && rule.bundle_id.as_deref() == Some("com.valvesoftware.steam.helper")
+        }));
     }
 }
 
@@ -341,6 +332,73 @@ mod state_file_tests {
         assert!(state.floating.is_empty());
         assert!(state.tab_order.is_empty());
         assert!(state.split_roots.is_empty());
+        assert!(state.split_forests.is_empty());
+    }
+
+    #[test]
+    fn state_fields_default_cleanly() {
+        let state: PersistentState = serde_json::from_str("{}").unwrap();
+
+        assert_default_state(&state);
+    }
+
+    #[test]
+    fn legacy_split_roots_deserialize_without_split_forests() {
+        let state: PersistentState = serde_json::from_str(
+            r#"{
+                "split_roots": [
+                    {"Leaf": {"bundle_id": "com.example.old", "title": "Legacy"}},
+                    null
+                ]
+            }"#,
+        )
+        .unwrap();
+
+        assert_eq!(state.split_roots.len(), 2);
+        assert!(matches!(
+            &state.split_roots[0],
+            Some(PersistentSplitNode::Leaf(PersistentWindowKey { title, .. }))
+                if title == "Legacy"
+        ));
+        assert!(state.split_roots[1].is_none());
+        assert!(state.split_forests.is_empty());
+    }
+
+    #[test]
+    fn split_forests_round_trip_multiple_trees_per_screen() {
+        let state = PersistentState {
+            split_forests: vec![
+                vec![
+                    PersistentSplitNode::Leaf(PersistentWindowKey {
+                        bundle_id: Some("com.example.one".to_string()),
+                        window_id: Some(1),
+                        title: "One".to_string(),
+                    }),
+                    PersistentSplitNode::Leaf(PersistentWindowKey {
+                        bundle_id: Some("com.example.two".to_string()),
+                        window_id: Some(2),
+                        title: "Two".to_string(),
+                    }),
+                ],
+                Vec::new(),
+            ],
+            ..PersistentState::default()
+        };
+
+        let serialized = serde_json::to_string(&state).unwrap();
+        let restored: PersistentState = serde_json::from_str(&serialized).unwrap();
+
+        assert_eq!(restored.split_forests.len(), 2);
+        assert_eq!(restored.split_forests[0].len(), 2);
+        assert!(restored.split_forests[1].is_empty());
+        assert!(matches!(
+            &restored.split_forests[0][1],
+            PersistentSplitNode::Leaf(PersistentWindowKey {
+                window_id: Some(2),
+                title,
+                ..
+            }) if title == "Two"
+        ));
     }
 
     #[test]

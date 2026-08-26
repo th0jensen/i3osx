@@ -4,17 +4,16 @@ use crate::layout::*;
 use crate::model::*;
 use crate::native::*;
 use crate::overlay::TabOverlay;
-use crate::screensaver::ScreensaverController;
-use core_foundation::base::{CFRelease, CFTypeRef};
+use core_foundation::base::{CFRelease, CFRetain, CFTypeRef};
 use libc::pid_t;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::ptr;
 
 #[derive(Clone)]
 pub(crate) struct SpaceSplitState {
     signature: Vec<WindowKey>,
-    roots: Vec<Option<SplitNode>>,
+    roots: Vec<Vec<SplitNode>>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -24,22 +23,142 @@ enum OverlayRefreshAction {
     Update,
 }
 
+#[derive(Clone, Copy, Debug)]
+struct SplitResizeLimit {
+    vertical: bool,
+    coordinate: f64,
+    blocked_direction: f64,
+}
+
+impl SplitResizeLimit {
+    fn between(requested: (f64, f64), capped: (f64, f64)) -> Option<Self> {
+        let x_delta = requested.0 - capped.0;
+        let y_delta = requested.1 - capped.1;
+        let (vertical, coordinate, blocked_direction) = if x_delta.abs() >= y_delta.abs() {
+            (true, capped.0, x_delta.signum())
+        } else {
+            (false, capped.1, y_delta.signum())
+        };
+        (blocked_direction != 0.0).then_some(Self {
+            vertical,
+            coordinate,
+            blocked_direction,
+        })
+    }
+
+    fn clamp(self, cursor: (f64, f64)) -> Option<(f64, f64)> {
+        let coordinate = if self.vertical { cursor.0 } else { cursor.1 };
+        if coordinate * self.blocked_direction < self.coordinate * self.blocked_direction {
+            return None;
+        }
+        Some(if self.vertical {
+            (self.coordinate, cursor.1)
+        } else {
+            (cursor.0, self.coordinate)
+        })
+    }
+}
+
+#[derive(Clone, Debug)]
+struct SplitResizeSession {
+    screen_index: usize,
+    root_index: usize,
+    divider: SplitDivider,
+    split_frame: Frame,
+    preview_root: SplitNode,
+    dragged_key: Option<WindowKey>,
+    peer_keys: HashSet<WindowKey>,
+    peer_frames: HashMap<WindowKey, Frame>,
+    shrink_stall_samples: u8,
+    resize_limit: Option<SplitResizeLimit>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct FrameTransition {
+    target: Frame,
+    attempts: u8,
+}
+
+#[derive(Default)]
+struct ExternalWindowDrag {
+    active: bool,
+    geometry_observed: bool,
+    settlement_pending: bool,
+}
+
+impl ExternalWindowDrag {
+    fn begin(&mut self) -> bool {
+        if self.active {
+            return false;
+        }
+        self.active = true;
+        self.geometry_observed = false;
+        self.settlement_pending = false;
+        true
+    }
+
+    fn observe_geometry(&mut self) {
+        if self.active {
+            self.geometry_observed = true;
+        }
+    }
+
+    fn end(&mut self) -> Option<bool> {
+        if !self.active {
+            return None;
+        }
+        self.active = false;
+        let geometry_observed = std::mem::take(&mut self.geometry_observed);
+        self.settlement_pending = !geometry_observed;
+        Some(geometry_observed)
+    }
+
+    fn enforcement_suspended(&self) -> bool {
+        self.active || self.settlement_pending
+    }
+
+    fn finish_settlement(&mut self) -> bool {
+        std::mem::take(&mut self.settlement_pending)
+    }
+}
+
+struct ObservedWindowIdentity {
+    element: AXUIElementRef,
+    key: WindowKey,
+}
+
+impl ObservedWindowIdentity {
+    unsafe fn new(element: AXUIElementRef, key: WindowKey) -> Self {
+        CFRetain(element as CFTypeRef);
+        Self { element, key }
+    }
+}
+
+impl Drop for ObservedWindowIdentity {
+    fn drop(&mut self) {
+        unsafe {
+            CFRelease(self.element as CFTypeRef);
+        }
+    }
+}
+
 pub(crate) struct WindowManager {
     pub(crate) overlays: Vec<TabOverlay>,
     pub(crate) windows: Vec<ManagedWindow>,
     pub(crate) focused: Option<ManagedWindow>,
+    focused_is_authoritative: bool,
     pub(crate) config: AppConfig,
     pub(crate) bottom_padding: f64,
     pub(crate) floating_windows: HashSet<PersistentWindowKey>,
     pub(crate) tab_order: Vec<WindowKey>,
     pub(crate) persisted_tab_order: Vec<PersistentWindowKey>,
-    pub(crate) split_roots: Vec<Option<SplitNode>>,
-    pub(crate) persisted_split_roots: Vec<Option<PersistentSplitNode>>,
+    pub(crate) split_roots: Vec<Vec<SplitNode>>,
+    pub(crate) persisted_split_forests: Vec<Vec<PersistentSplitNode>>,
     pub(crate) chrome_identities: Vec<ChromeIdentity>,
     pub(crate) pending_split: Option<PendingSplit>,
     pub(crate) last_split_orientation: SplitOrientation,
     pub(crate) observed_pids: HashSet<pid_t>,
-    pub(crate) observed_window_keys: HashSet<WindowKey>,
+    observed_windows: Vec<ObservedWindowIdentity>,
     pub(crate) ax_observers: Vec<(pid_t, AXObserverRef)>,
     pub(crate) known_screens: Vec<ScreenInfo>,
     pub(crate) menu_bar_frames: Vec<Option<Frame>>,
@@ -51,33 +170,41 @@ pub(crate) struct WindowManager {
     pub(crate) fullscreen_overlay_origin: Option<WindowKey>,
     pub(crate) space_change_generation: u64,
     pub(crate) paused: bool,
-    pub(crate) screensaver: ScreensaverController,
+    split_resize_session: Option<SplitResizeSession>,
+    external_window_drag: ExternalWindowDrag,
+    frame_transitions: HashMap<WindowKey, FrameTransition>,
 }
 
 impl WindowManager {
     pub(crate) unsafe fn new(bottom_padding: f64) -> Self {
         let config = load_config();
         let state = load_state();
-        let screensaver = ScreensaverController::new(
-            config.general.screensaver_timeout,
-            config.general.screensaver_command.clone(),
-        );
+        let persisted_split_forests = if state.split_forests.is_empty() {
+            state
+                .split_roots
+                .iter()
+                .map(|root| root.iter().cloned().collect())
+                .collect()
+        } else {
+            state.split_forests.clone()
+        };
         Self {
             overlays: Vec::new(),
             windows: Vec::new(),
             focused: None,
+            focused_is_authoritative: false,
             config,
             bottom_padding,
             floating_windows: state.floating.into_iter().collect(),
             tab_order: Vec::new(),
             persisted_tab_order: state.tab_order,
             split_roots: Vec::new(),
-            persisted_split_roots: state.split_roots,
+            persisted_split_forests,
             chrome_identities: Vec::new(),
             pending_split: None,
             last_split_orientation: SplitOrientation::Vertical,
             observed_pids: HashSet::new(),
-            observed_window_keys: HashSet::new(),
+            observed_windows: Vec::new(),
             ax_observers: Vec::new(),
             known_screens: Vec::new(),
             menu_bar_frames: Vec::new(),
@@ -89,13 +216,23 @@ impl WindowManager {
             fullscreen_overlay_origin: None,
             space_change_generation: 0,
             paused: false,
-            screensaver,
+            split_resize_session: None,
+            external_window_drag: ExternalWindowDrag::default(),
+            frame_transitions: HashMap::new(),
         }
     }
 
     pub(crate) unsafe fn refresh(&mut self) {
         let _pool = AutoreleasePoolGuard::new();
-        if self.paused || self.screensaver.covers_chrome() {
+        if crate::events::take_screen_parameters_change_pending() {
+            self.begin_screen_parameters_change();
+            return;
+        }
+        if self.split_resize_session.is_some() || self.external_window_drag.enforcement_suspended()
+        {
+            return;
+        }
+        if self.paused {
             crate::spacebar::hide_panels();
             self.hide_overlays();
             return;
@@ -104,9 +241,11 @@ impl WindowManager {
         let previous_focus = self.focused.clone();
         let had_previous_focus = previous_focus.is_some();
         let previous_signature = window_set_signature(&self.windows);
-        self.remember_space_focus(&previous_signature, previous_focus.as_ref());
+        if self.focused_is_authoritative {
+            self.remember_space_focus(&previous_signature, previous_focus.as_ref());
+        }
         self.remember_space_splits(&previous_signature);
-        let ax_focus = discover_focused_window().or_else(|| discover_frontmost_window());
+        let ax_focus = discover_frontmost_focus();
         let focused_fullscreen = ax_focus
             .as_ref()
             .is_some_and(|window| ax_bool(window.element, "AXFullScreen").unwrap_or(false));
@@ -124,9 +263,8 @@ impl WindowManager {
             self.suspend_overlay_input();
             let screens = screen_infos();
             self.known_screens = screens.clone();
-            self.ensure_overlay_count(screens.len());
-            let groups = build_screen_groups(&screens, &self.windows);
-            self.sync_display_chrome_visibility(&screens, &groups);
+            self.prune_disconnected_overlays(&screens);
+            crate::spacebar::show_panels();
             return;
         }
         let discovered_windows = discover_windows(&self.config, &self.floating_windows);
@@ -137,8 +275,15 @@ impl WindowManager {
                 discovered_windows.len()
             );
         }
-        self.windows = discovered_windows;
+        let previous_windows = std::mem::replace(&mut self.windows, discovered_windows);
+        self.stabilize_runtime_identities(&previous_windows);
         self.stabilize_chrome_identities();
+        let tabbed_window_handoff =
+            self.stabilize_tabbed_window_focus(&previous_windows, ax_focus.as_ref());
+        let current_keys: HashSet<WindowKey> =
+            self.windows.iter().map(ManagedWindow::key).collect();
+        self.frame_transitions
+            .retain(|key, _| current_keys.contains(key));
         self.ensure_ax_observers();
         self.reconcile_tab_order();
         for (index, window) in self.windows.iter_mut().enumerate() {
@@ -147,7 +292,7 @@ impl WindowManager {
         let screens = screen_infos();
         self.known_screens = screens.clone();
         self.update_menu_bar_frames(&screens);
-        self.ensure_overlay_count(screens.len());
+        self.ensure_active_overlays(&screens);
         let current_signature = window_set_signature(&self.windows);
         let signature_changed = current_signature != previous_signature;
         if let Some(roots) = split_roots_for_transition(
@@ -158,8 +303,8 @@ impl WindowManager {
             self.space_change_pending,
             screens.len(),
         ) {
-            if roots.iter().any(Option::is_some) {
-                eprintln!("i3osx: restored cached split tree for current Space");
+            if roots.iter().any(|forest| !forest.is_empty()) {
+                eprintln!("i3osx: restored cached split forest for current Space");
             }
             self.split_roots = roots;
         }
@@ -179,51 +324,215 @@ impl WindowManager {
             .then(|| self.recall_space_focus(&current_signature))
             .flatten();
 
-        let observed_focus = ax_focus.as_ref().and_then(|focused| {
+        let exact_managed_focus = ax_focus.as_ref().and_then(|focused| {
+            self.windows
+                .iter()
+                .find(|window| window.same_ax_window(focused))
+                .cloned()
+        });
+        let inferred_identity_focus = ax_focus.as_ref().and_then(|focused| {
             self.windows
                 .iter()
                 .find(|window| window.same_window(focused))
                 .cloned()
-                .or_else(|| {
-                    let mut candidates =
-                        self.windows.iter().filter(|window| window.matches(focused));
-                    let candidate = candidates.next();
-                    candidate.filter(|_| candidates.next().is_none()).cloned()
-                })
-                .or_else(|| {
-                    let mut candidates = self
-                        .windows
-                        .iter()
-                        .filter(|window| window.pid == focused.pid);
-                    let candidate = candidates.next();
-                    candidate.filter(|_| candidates.next().is_none()).cloned()
-                })
         });
+        let retained_authoritative_focus = exact_managed_focus.is_none().then(|| {
+            ax_focus.as_ref().and_then(|focused| {
+                self.observed_windows
+                    .iter()
+                    .find(|observed| unsafe {
+                        ax_elements_equal(observed.element, focused.element)
+                    })
+                    .map(|observed| {
+                        let mut focused = focused.clone();
+                        focused.bundle_id = observed.key.bundle_id.clone();
+                        focused.window_id = observed.key.window_id;
+                        focused.title = observed.key.title.clone();
+                        focused
+                    })
+            })
+        });
+        // NSWorkspace identifies the application that the user actually brought forward.
+        // Its exact AX focused window is authoritative for passive restacking; waiting for
+        // the system-wide AXFocusedWindow only made Cmd-Tab timing-dependent. A retained
+        // identity keeps this deterministic through transient discovery omissions.
+        let authoritative_focus = exact_managed_focus
+            .clone()
+            .or_else(|| retained_authoritative_focus.flatten());
+        let inferred_focus = authoritative_focus
+            .is_none()
+            .then(|| {
+                exact_managed_focus
+                    .clone()
+                    .or(inferred_identity_focus.clone())
+                    .or_else(|| {
+                        ax_focus.as_ref().and_then(|focused| {
+                            let mut geometric_candidates =
+                                self.windows.iter().filter(|window| window.matches(focused));
+                            let geometric_candidate = geometric_candidates.next();
+                            geometric_candidate
+                                .filter(|_| geometric_candidates.next().is_none())
+                                .cloned()
+                                .or_else(|| {
+                                    let mut pid_candidates = self
+                                        .windows
+                                        .iter()
+                                        .filter(|window| window.pid == focused.pid);
+                                    let pid_candidate = pid_candidates.next();
+                                    pid_candidate
+                                        .filter(|_| pid_candidates.next().is_none())
+                                        .cloned()
+                                })
+                        })
+                    })
+            })
+            .flatten();
         let cold_start_focus = cold_start.then(|| self.windows.first().cloned()).flatten();
-        let (focused, restore_recalled_focus) = resolve_refresh_focus(
-            observed_focus,
+        let (focused, authoritative) = resolve_refresh_focus(
+            authoritative_focus,
+            inferred_focus,
             recalled_focus.clone(),
             previous_focus,
             cold_start_focus,
         );
         self.focused = focused;
+        self.focused_is_authoritative = authoritative;
 
-        if restore_recalled_focus && let Some(recalled) = recalled_focus.as_ref() {
-            self.focus_native_window(recalled);
-        }
-
-        if !signature_changed || recalled_focus.is_some() {
+        if self.focused_is_authoritative && (!signature_changed || recalled_focus.is_some()) {
             let current_focus = self.focused.clone();
             self.remember_space_focus(&current_signature, current_focus.as_ref());
         }
 
         let groups = build_screen_groups(&screens, &self.windows);
-        self.consume_pending_split(&screens, &groups);
-        self.reconcile_split_roots();
+        let state_changed = self.reconcile_split_roots(&groups) || tabbed_window_handoff;
+        let state_changed = self.consume_pending_split(&screens, &groups) || state_changed;
         self.apply_layout(&screens, &groups);
         self.update_overlays(&screens, &groups);
         self.remember_chrome_identities();
         self.remember_space_splits(&current_signature);
+        if state_changed {
+            self.persist_state();
+        }
+    }
+
+    pub(crate) fn stabilize_runtime_identities(&mut self, previous_windows: &[ManagedWindow]) {
+        let mut used_previous = HashSet::new();
+        let mut replacements = Vec::new();
+
+        for current in &mut self.windows {
+            // AX identity is stronger than mutable metadata. Discovery now resolves the
+            // native CG window ID directly; an exact AX match migrates split state if that
+            // native ID legitimately changes without confusing same-process windows.
+            let exact_ax_match = previous_windows
+                .iter()
+                .enumerate()
+                .find(|(index, previous)| {
+                    !used_previous.contains(index) && previous.same_ax_window(current)
+                });
+            let metadata_match = exact_ax_match.or_else(|| {
+                previous_windows
+                    .iter()
+                    .enumerate()
+                    .find(|(index, previous)| {
+                        !used_previous.contains(index) && previous.same_window(current)
+                    })
+            });
+            let previous_key = if let Some((previous_index, previous)) = metadata_match {
+                used_previous.insert(previous_index);
+                previous.key()
+            } else if let Some(observed) = self
+                .observed_windows
+                .iter()
+                .find(|observed| unsafe { ax_elements_equal(observed.element, current.element) })
+            {
+                observed.key.clone()
+            } else {
+                continue;
+            };
+
+            let current_key = current.key();
+            if window_key_metadata_matches(&previous_key, &current_key) {
+                continue;
+            }
+            replacements.push((previous_key, current_key, current.title.clone()));
+        }
+
+        for (previous, current, title) in replacements {
+            eprintln!(
+                "i3osx: preserved split identity for '{}' across title/window-id change",
+                title
+            );
+            self.replace_window_key_in_state(&previous, &current);
+        }
+    }
+
+    pub(crate) fn stabilize_tabbed_window_focus(
+        &mut self,
+        previous_windows: &[ManagedWindow],
+        native_focus: Option<&ManagedWindow>,
+    ) -> bool {
+        if self.space_change_pending {
+            return false;
+        }
+        let Some(focused) = native_focus.and_then(|focused| {
+            self.windows
+                .iter()
+                .find(|window| window.same_ax_window(focused))
+                .cloned()
+        }) else {
+            return false;
+        };
+        let focused_key = focused.key();
+        let split_keys: Vec<WindowKey> = self
+            .split_roots
+            .iter()
+            .flatten()
+            .flat_map(split_tree_leaf_keys)
+            .collect();
+        if split_keys.iter().any(|key| key == &focused_key) {
+            return false;
+        }
+
+        let matching_sources: Vec<&WindowKey> = split_keys
+            .iter()
+            .filter(|key| key.pid == focused.pid && key.bundle_id == focused.bundle_id)
+            .collect();
+        let [source] = matching_sources.as_slice() else {
+            return false;
+        };
+        let source_frame = self
+            .windows
+            .iter()
+            .chain(previous_windows)
+            .find(|window| &window.key() == *source)
+            .map(|window| window.frame)
+            .or_else(|| {
+                self.chrome_identities
+                    .iter()
+                    .find(|identity| &identity.key == *source)
+                    .map(|identity| identity.frame)
+            });
+        let Some(source_frame) = source_frame else {
+            return false;
+        };
+        if !should_handoff_tabbed_split_slot(
+            source,
+            &focused_key,
+            source_frame,
+            focused.frame,
+            self.space_change_pending,
+            matching_sources.len(),
+        ) {
+            return false;
+        }
+
+        let source = (**source).clone();
+        self.replace_window_key_in_state(&source, &focused_key);
+        eprintln!(
+            "i3osx: handed split slot to focused tabbed window pid={} window_id={:?}",
+            focused.pid, focused.window_id
+        );
+        true
     }
 
     pub(crate) fn stabilize_chrome_identities(&mut self) {
@@ -288,16 +597,43 @@ impl WindowManager {
             }
         }
 
-        for root in &mut self.split_roots {
-            if let Some(root) = root {
-                replace_key_in_split_node(root, previous, current);
+        for root in self.split_roots.iter_mut().flatten() {
+            replace_key_in_split_node(root, previous, current);
+        }
+
+        if let Some(transition) = self.frame_transitions.remove(previous) {
+            self.frame_transitions.insert(current.clone(), transition);
+        }
+        for observed in &mut self.observed_windows {
+            if observed.key == *previous {
+                observed.key = current.clone();
+            }
+        }
+        for identity in &mut self.chrome_identities {
+            if identity.key == *previous {
+                identity.key = current.clone();
+            }
+        }
+        if self.fullscreen_overlay_origin.as_ref() == Some(previous) {
+            self.fullscreen_overlay_origin = Some(current.clone());
+        }
+        if let Some(session) = &mut self.split_resize_session {
+            replace_key_in_split_node(&mut session.preview_root, previous, current);
+            if session.dragged_key.as_ref() == Some(previous) {
+                session.dragged_key = Some(current.clone());
+            }
+            if session.peer_keys.remove(previous) {
+                session.peer_keys.insert(current.clone());
+            }
+            if let Some(frame) = session.peer_frames.remove(previous) {
+                session.peer_frames.insert(current.clone(), frame);
             }
         }
 
-        if let Some(pending) = &mut self.pending_split {
-            if pending.anchor == *previous {
-                pending.anchor = current.clone();
-            }
+        if let Some(pending) = &mut self.pending_split
+            && pending.anchor == *previous
+        {
+            pending.anchor = current.clone();
         }
 
         let previous_persistent = previous.persistent();
@@ -309,14 +645,8 @@ impl WindowManager {
             }
         }
 
-        for root in &mut self.persisted_split_roots {
-            if let Some(root) = root {
-                replace_key_in_persistent_split_node(
-                    root,
-                    &previous_persistent,
-                    &current_persistent,
-                );
-            }
+        for root in self.persisted_split_forests.iter_mut().flatten() {
+            replace_key_in_persistent_split_node(root, &previous_persistent, &current_persistent);
         }
 
         for state in &mut self.space_split_history {
@@ -348,6 +678,102 @@ impl WindowManager {
         }
     }
 
+    pub(crate) unsafe fn handle_title_changed(&mut self, element: AXUIElementRef) -> bool {
+        let Some(index) = self
+            .windows
+            .iter()
+            .position(|window| ax_elements_equal(window.element, element))
+        else {
+            return false;
+        };
+        let Some(raw_title) = ax_string_value(element, "AXTitle") else {
+            return false;
+        };
+
+        let previous_key = self.windows[index].key();
+        let application_name = running_app_name(self.windows[index].pid);
+        let title = normalize_window_title(
+            &raw_title,
+            self.windows[index].bundle_id.as_deref(),
+            application_name.as_deref(),
+        );
+        if self.windows[index].title == title {
+            return true;
+        }
+
+        self.windows[index].title = title;
+        let current_window = self.windows[index].clone();
+        let current_key = current_window.key();
+        self.replace_window_key_in_state(&previous_key, &current_key);
+        if self
+            .focused
+            .as_ref()
+            .is_some_and(|focused| focused.same_window(&current_window))
+        {
+            self.focused = Some(current_window);
+        }
+        self.redraw_overlays_if_visible();
+        true
+    }
+
+    pub(crate) unsafe fn handle_window_destroyed(&mut self, element: AXUIElementRef) {
+        let observed_index = self
+            .observed_windows
+            .iter()
+            .position(|observed| ax_elements_equal(observed.element, element));
+        let key = observed_index
+            .map(|index| self.observed_windows.remove(index).key.clone())
+            .or_else(|| {
+                self.windows
+                    .iter()
+                    .find(|window| ax_elements_equal(window.element, element))
+                    .map(ManagedWindow::key)
+            });
+        let Some(key) = key else {
+            return;
+        };
+
+        // AX objects can be replaced while the native window survives (for example,
+        // during a project/title transition). Only release split membership after the
+        // corresponding CG window has actually disappeared.
+        if key
+            .window_id
+            .is_none_or(|window_id| cg_window_is_on_screen(key.pid, window_id))
+        {
+            eprintln!(
+                "i3osx: retained split membership for replaced AX window '{}'",
+                key.title
+            );
+            return;
+        }
+
+        if self.forget_split_window(&key) {
+            self.persist_state();
+        }
+    }
+
+    fn forget_split_window(&mut self, key: &WindowKey) -> bool {
+        let mut changed = remove_key_from_split_forests(&mut self.split_roots, key);
+        for state in &mut self.space_split_history {
+            changed |= remove_key_from_split_forests(&mut state.roots, key);
+            state.signature.retain(|candidate| candidate != key);
+        }
+        if self
+            .pending_split
+            .as_ref()
+            .is_some_and(|pending| pending.anchor == *key)
+        {
+            self.pending_split = None;
+            changed = true;
+        }
+        self.tab_order.retain(|candidate| candidate != key);
+        let persisted_len = self.persisted_tab_order.len();
+        self.persisted_tab_order
+            .retain(|persisted| !persisted.matches_runtime(key));
+        changed |= self.persisted_tab_order.len() != persisted_len;
+        changed
+    }
+
     pub(crate) fn remember_chrome_identities(&mut self) {
         self.chrome_identities = self
             .windows
@@ -375,10 +801,14 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn active_space_changed(&mut self) -> u64 {
+        self.cancel_split_resize();
         let signature = window_set_signature(&self.windows);
         let focused = self.focused.clone();
-        self.remember_space_focus(&signature, focused.as_ref());
+        if self.focused_is_authoritative {
+            self.remember_space_focus(&signature, focused.as_ref());
+        }
         self.remember_space_splits(&signature);
+        self.external_window_drag.finish_settlement();
         self.space_change_pending = true;
         self.space_overlay_suppressed = true;
         self.space_change_generation = self.space_change_generation.wrapping_add(1);
@@ -399,7 +829,7 @@ impl WindowManager {
             return;
         }
 
-        let Some(focused) = discover_focused_window() else {
+        let Some(focused) = discover_frontmost_window() else {
             return;
         };
         let focused_fullscreen = ax_bool(focused.element, "AXFullScreen");
@@ -448,6 +878,20 @@ impl WindowManager {
         for overlay in &self.overlays {
             overlay.hide();
         }
+    }
+
+    pub(crate) fn begin_screen_parameters_change(&mut self) {
+        self.overlays.clear();
+        self.menu_bar_frames.clear();
+        self.frame_transitions.clear();
+        eprintln!("i3osx: rebuilding layout and tab overlays after display topology change");
+    }
+
+    pub(crate) fn screen_topology_settlement_blocked(&self) -> bool {
+        self.split_resize_session.is_some()
+            || self.external_window_drag.enforcement_suspended()
+            || self.space_overlay_suppressed
+            || self.fullscreen_overlay_suppressed
     }
 
     pub(crate) unsafe fn update_menu_bar_frames(&mut self, screens: &[ScreenInfo]) -> bool {
@@ -530,6 +974,26 @@ impl WindowManager {
 
     pub(crate) unsafe fn remove_ax_observers_for_terminated_apps(&mut self) {
         let running_pids = running_application_pids();
+        let terminated_split_keys: HashSet<WindowKey> = self
+            .split_roots
+            .iter()
+            .flatten()
+            .chain(
+                self.space_split_history
+                    .iter()
+                    .flat_map(|state| state.roots.iter().flatten()),
+            )
+            .flat_map(split_tree_leaf_keys)
+            .filter(|key| !running_pids.contains(&key.pid))
+            .collect();
+        let mut split_state_changed = false;
+        for key in terminated_split_keys {
+            split_state_changed |= self.forget_split_window(&key);
+        }
+        if split_state_changed {
+            self.persist_state();
+        }
+
         self.ax_observers.retain(|(pid, observer)| {
             if running_pids.contains(pid) {
                 return true;
@@ -543,8 +1007,8 @@ impl WindowManager {
             self.observed_pids.remove(pid);
             false
         });
-        self.observed_window_keys
-            .retain(|key| running_pids.contains(&key.pid));
+        self.observed_windows
+            .retain(|observed| running_pids.contains(&observed.key.pid));
     }
 
     pub(crate) unsafe fn ensure_ax_observers(&mut self) {
@@ -558,11 +1022,17 @@ impl WindowManager {
             if app.is_null() {
                 continue;
             }
+            let _ = AXUIElementSetAttributeValue(
+                app,
+                ax_string("AXEnhancedUserInterface"),
+                kCFBooleanTrue as CFTypeRef,
+            );
 
             let mut observer: AXObserverRef = ptr::null();
             if AXObserverCreate(pid, ax_observer_callback, &mut observer) == 0
                 && !observer.is_null()
             {
+                let mut registered = false;
                 for notification in [
                     "AXFocusedWindowChanged",
                     "AXMainWindowChanged",
@@ -570,34 +1040,36 @@ impl WindowManager {
                     "AXApplicationHidden",
                     "AXApplicationShown",
                 ] {
-                    let _ = AXObserverAddNotification(
+                    registered |= AXObserverAddNotification(
                         observer,
                         app,
                         ax_string(notification),
                         ptr::null_mut(),
-                    );
+                    ) == 0;
                 }
 
-                let source = AXObserverGetRunLoopSource(observer);
-                if !source.is_null() {
-                    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
+                if registered {
+                    let source = AXObserverGetRunLoopSource(observer);
+                    if !source.is_null() {
+                        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
+                    }
+                    self.ax_observers.push((pid, observer));
+                    self.observed_pids.insert(pid);
+                } else {
+                    CFRelease(observer as CFTypeRef);
                 }
-
-                self.ax_observers.push((pid, observer));
-                self.observed_pids.insert(pid);
             }
 
             CFRelease(app as CFTypeRef);
         }
 
-        let current_keys: HashSet<WindowKey> =
-            self.windows.iter().map(|window| window.key()).collect();
-        self.observed_window_keys
-            .retain(|key| current_keys.contains(key));
-
         for window in &self.windows {
             let key = window.key();
-            if self.observed_window_keys.contains(&key) {
+            if self
+                .observed_windows
+                .iter()
+                .any(|observed| ax_elements_equal(observed.element, window.element))
+            {
                 continue;
             }
             let Some((_, observer)) = self.ax_observers.iter().find(|(pid, _)| *pid == window.pid)
@@ -622,35 +1094,31 @@ impl WindowManager {
                 ) == 0;
             }
             if registered {
-                self.observed_window_keys.insert(key);
+                self.observed_windows
+                    .push(ObservedWindowIdentity::new(window.element, key));
             }
         }
     }
 
     pub(crate) fn persist_state(&mut self) {
         sync_persisted_order(&mut self.persisted_tab_order, &self.tab_order);
+        let split_forests: Vec<Vec<PersistentSplitNode>> = self
+            .split_roots
+            .iter()
+            .map(|forest| forest.iter().map(persistent_split_node).collect())
+            .collect();
         let state = PersistentState {
             floating: self.floating_windows.iter().cloned().collect(),
             tab_order: self.persisted_tab_order.clone(),
-            split_roots: self
-                .split_roots
-                .iter()
-                .map(|root| root.as_ref().map(persistent_split_node))
-                .collect(),
+            split_roots: Vec::new(),
+            split_forests: split_forests.clone(),
         };
-        self.persisted_split_roots = state.split_roots.clone();
+        self.persisted_split_forests = split_forests;
         save_state(&state);
     }
 
     pub(crate) unsafe fn reload_config(&mut self) {
         self.config = load_config();
-        self.screensaver.reconfigure(
-            self.config.general.screensaver_timeout,
-            self.config.general.screensaver_command.clone(),
-        );
-        if self.screensaver.configured() {
-            crate::screensaver::install_input_tap();
-        }
         self.bottom_padding = crate::spacebar::reload();
         eprintln!("i3osx: reloaded config from {}", config_path().display());
     }
@@ -669,21 +1137,23 @@ impl WindowManager {
                 .position(|group| group.contains(&window_index))
                 .unwrap_or(0);
             let group = groups.get(group_index).map(Vec::as_slice).unwrap_or(&[]);
-            let split_root = self
+            let split_roots = self
                 .split_roots
                 .get(group_index)
-                .and_then(|root| root.as_ref());
-            let tab_sequence = focus_sequence_for_group(group, &self.windows, split_root);
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let tab_sequence = focus_sequence_for_group(group, &self.windows, split_roots);
             let tab_index = tab_sequence.iter().position(|&index| index == window_index);
-            let split_membership = split_root.and_then(|root| {
-                let leaves = split_tree_leaf_keys(root);
-                leaves
-                    .iter()
-                    .position(|key| *key == window.key())
-                    .map(|leaf_index| {
-                        format!("group={} leaf={}/{}", group_index, leaf_index, leaves.len())
-                    })
-            });
+            let split_membership =
+                split_root_containing(split_roots, &window.key()).and_then(|root| {
+                    let leaves = split_tree_leaf_keys(root);
+                    leaves
+                        .iter()
+                        .position(|key| *key == window.key())
+                        .map(|leaf_index| {
+                            format!("group={} leaf={}/{}", group_index, leaf_index, leaves.len())
+                        })
+                });
             let ax_identifier = ax_string_value(window.element, "AXIdentifier");
             let ax_role = ax_string_value(window.element, "AXRole");
             let ax_subrole = ax_string_value(window.element, "AXSubrole");
@@ -719,34 +1189,11 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn stop_management(&mut self) {
-        self.screensaver.shutdown();
+        self.cancel_split_resize();
         self.paused = true;
         crate::spacebar::hide_panels();
         self.hide_overlays();
         eprintln!("i3osx: stopped window management");
-    }
-
-    pub(crate) unsafe fn screensaver_tick(&mut self) {
-        if self.paused {
-            return;
-        }
-        let was_covering_chrome = self.screensaver.covers_chrome();
-        self.screensaver.tick();
-        if self.screensaver.covers_chrome() {
-            crate::spacebar::hide_panels();
-            self.hide_overlays();
-        } else if was_covering_chrome {
-            crate::spacebar::show_panels();
-            self.refresh();
-        }
-    }
-
-    pub(crate) unsafe fn screensaver_display_topology_changed(&mut self) {
-        self.screensaver.display_topology_changed();
-    }
-
-    pub(crate) unsafe fn shutdown_screensaver(&mut self) {
-        self.screensaver.shutdown();
     }
 
     pub(crate) fn reconcile_tab_order(&mut self) {
@@ -789,6 +1236,26 @@ impl WindowManager {
                 .unwrap_or(usize::MAX)
         });
 
+        // Safety net: entries are normally pruned as soon as a window is confirmed destroyed
+        // (see forget_split_window), but a crashed app can skip that notification. Cap the
+        // list so a slow leak there can't make every future reconciliation pass O(session
+        // window churn) instead of O(current window count).
+        const MAX_PERSISTED_TAB_ORDER: usize = 256;
+        if self.persisted_tab_order.len() > MAX_PERSISTED_TAB_ORDER {
+            let mut overflow = self.persisted_tab_order.len() - MAX_PERSISTED_TAB_ORDER;
+            self.persisted_tab_order.retain(|persisted| {
+                let is_active = current_keys
+                    .iter()
+                    .any(|key| persisted.matches_runtime(key));
+                if is_active || overflow == 0 {
+                    true
+                } else {
+                    overflow -= 1;
+                    false
+                }
+            });
+        }
+
         self.windows.sort_by_key(|window| {
             self.tab_order
                 .iter()
@@ -798,26 +1265,33 @@ impl WindowManager {
     }
 
     pub(crate) fn ensure_split_root_count(&mut self, count: usize) {
-        if self.split_roots.iter().all(Option::is_none) && !self.persisted_split_roots.is_empty() {
-            let restored: Vec<Option<SplitNode>> = self
-                .persisted_split_roots
-                .iter()
-                .map(|root| {
-                    root.as_ref()
-                        .and_then(|root| runtime_split_node(root, &self.windows))
-                        .and_then(|root| {
+        if !self.persisted_split_forests.is_empty() {
+            while self.split_roots.len() < self.persisted_split_forests.len() {
+                self.split_roots.push(Vec::new());
+            }
+            for (screen_index, persisted_roots) in self.persisted_split_forests.iter().enumerate() {
+                for persisted_root in persisted_roots {
+                    let Some(root) =
+                        runtime_split_node(persisted_root, &self.windows).and_then(|root| {
                             let valid_keys = split_tree_keys(&root);
                             prune_split_root(root, &valid_keys)
                         })
-                })
-                .collect();
-            if has_meaningful_split_roots(&restored) {
-                self.split_roots = restored;
+                    else {
+                        continue;
+                    };
+                    let root_keys = split_tree_keys(&root);
+                    let already_restored = self.split_roots[screen_index]
+                        .iter()
+                        .any(|existing| !split_tree_keys(existing).is_disjoint(&root_keys));
+                    if !already_restored {
+                        self.split_roots[screen_index].push(root);
+                    }
+                }
             }
         }
 
         while self.split_roots.len() < count {
-            self.split_roots.push(None);
+            self.split_roots.push(Vec::new());
         }
 
         if count == 0 {
@@ -826,7 +1300,7 @@ impl WindowManager {
         }
 
         if self.split_roots.len() > count {
-            let extras: Vec<Option<SplitNode>> = self.split_roots.drain(count..).collect();
+            let extras: Vec<Vec<SplitNode>> = self.split_roots.drain(count..).collect();
             let target = self
                 .focused
                 .as_ref()
@@ -838,34 +1312,76 @@ impl WindowManager {
                 .and_then(|window| unsafe { screen_index_for_frame(&screen_infos(), window.frame) })
                 .unwrap_or(0)
                 .min(count - 1);
-            let mut merged = false;
-
-            for extra in extras.into_iter().flatten() {
-                self.split_roots[target] =
-                    merge_split_roots(self.split_roots[target].take(), extra);
-                merged = true;
-            }
-
-            if merged {
+            let had_extras = extras.iter().any(|forest| !forest.is_empty());
+            self.split_roots[target].extend(extras.into_iter().flatten());
+            if had_extras {
                 self.persist_state();
             }
         }
     }
 
-    pub(crate) unsafe fn ensure_overlay_count(&mut self, count: usize) {
-        while self.overlays.len() < count {
-            self.overlays.push(TabOverlay::new());
-        }
+    fn prune_disconnected_overlays(&mut self, screens: &[ScreenInfo]) {
+        let display_ids: HashSet<u32> = screens.iter().map(|screen| screen.display_id).collect();
+        let mut identities = HashSet::new();
+        self.overlays.retain(|overlay| {
+            display_ids.contains(&overlay.display_id()) && identities.insert(overlay.identity())
+        });
+    }
 
-        for overlay in self.overlays.iter().skip(count) {
-            overlay.hide();
+    pub(crate) unsafe fn ensure_active_overlays(&mut self, screens: &[ScreenInfo]) {
+        self.prune_disconnected_overlays(screens);
+        for screen in screens {
+            let Some(space_id) = current_space_id(screen.display_id) else {
+                continue;
+            };
+            if !self
+                .overlays
+                .iter()
+                .any(|overlay| overlay.belongs_to(screen.display_id, space_id))
+            {
+                self.overlays
+                    .push(TabOverlay::new(screen.display_id, space_id));
+            }
+        }
+    }
+
+    unsafe fn raise_split_tree_windows(&self, root: &SplitNode) {
+        let window_keys = split_tree_leaf_keys(root);
+        let split_keys: HashSet<WindowKey> = window_keys.iter().cloned().collect();
+        let focused_key = self.focused.as_ref().map(ManagedWindow::key);
+        let keys = split_restack_order(&window_keys, &split_keys, focused_key.as_ref());
+        let mut window_server_update = None;
+
+        for key in keys {
+            let Some(window_id) = self
+                .windows
+                .iter()
+                .find(|window| window.key() == key)
+                .and_then(|window| window.window_id)
+            else {
+                continue;
+            };
+            if window_server_update.is_none() {
+                window_server_update = Some(WindowServerUpdateGuard::new());
+            }
+            if !order_window_front_without_focus(window_id) {
+                eprintln!(
+                    "i3osx: WindowServer ordering failed for split window '{}' id={}",
+                    key.title, window_id
+                );
+            }
         }
     }
 
     pub(crate) unsafe fn apply_layout(&mut self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {
-        if self.focused.is_none() {
+        if self.external_window_drag.enforcement_suspended() {
             return;
         }
+
+        let focused_key = self.focused.as_ref().map(ManagedWindow::key);
+        let mut verification_needed = false;
+        let mut window_server_update = None;
+        let mut roots_to_raise = Vec::new();
 
         for (screen_index, group) in groups.iter().enumerate() {
             if group.is_empty() {
@@ -873,67 +1389,579 @@ impl WindowManager {
             }
 
             let outer = frame_with_bottom_padding(screens[screen_index].frame, self.bottom_padding);
-            let root = self
+            let roots = self
                 .split_roots
                 .get(screen_index)
-                .and_then(|root| root.as_ref());
-            let root_keys = root.map(split_tree_keys).unwrap_or_default();
-            let root_active = self
-                .focused
-                .as_ref()
-                .is_some_and(|focused| root_keys.contains(&focused.key()));
+                .cloned()
+                .unwrap_or_default();
+            let split_keys = split_forest_keys(&roots);
             let base_content = content_frame_below_tabs(outer, 1);
-            let split_content = content_frame_below_tabs(outer, 2);
 
-            if let Some(root) = root {
-                let placements = active_split_placements(root, split_content, root_active);
-                for (key, frame) in &placements {
-                    if let Some(window) =
-                        self.windows.iter_mut().find(|window| window.key() == *key)
-                    {
-                        if frame_needs_update(window.frame, *frame)
-                            && set_ax_frame(window.element, *frame)
-                        {
-                            window.frame = *frame;
-                        }
-                    }
+            for &window_index in group {
+                if !split_keys.contains(&self.windows[window_index].key()) {
+                    verification_needed |= apply_managed_frame(
+                        &mut self.windows[window_index],
+                        base_content,
+                        &mut self.frame_transitions,
+                        &mut window_server_update,
+                        false,
+                    );
                 }
+            }
 
-                if root_active {
-                    raise_split_windows(&self.windows, &root_keys, self.focused.as_ref());
-                } else {
-                    if let Some(focused) = self.focused.as_ref() {
-                        if let Some(window) = self.windows.iter_mut().find(|window| {
-                            window.same_window(focused) && !root_keys.contains(&window.key())
-                        }) {
-                            if frame_needs_update(window.frame, base_content)
-                                && set_ax_frame(window.element, base_content)
-                            {
-                                window.frame = base_content;
-                            }
-                        }
-                    }
-                }
-            } else {
-                for &window_index in group {
-                    let window = &mut self.windows[window_index];
-                    if frame_needs_update(window.frame, base_content)
-                        && set_ax_frame(window.element, base_content)
+            for root in &roots {
+                let split_content =
+                    content_frame_below_tabs(outer, active_split_tab_rows(root, true));
+                for (key, frame) in active_split_placements(root, split_content, true) {
+                    if let Some(window) = self.windows.iter_mut().find(|window| window.key() == key)
                     {
-                        window.frame = base_content;
+                        verification_needed |= apply_managed_frame(
+                            window,
+                            frame,
+                            &mut self.frame_transitions,
+                            &mut window_server_update,
+                            false,
+                        );
                     }
                 }
             }
 
-            if let Some(focused) = &mut self.focused {
-                if group
+            if self.focused_is_authoritative
+                && let Some(active_root) = focused_key
+                    .as_ref()
+                    .and_then(|key| split_root_containing(&roots, key))
+            {
+                roots_to_raise.push(active_root.clone());
+            }
+        }
+
+        drop(window_server_update);
+        let verification_needed = verification_needed && self.observe_frame_transitions();
+        for root in &roots_to_raise {
+            self.raise_split_tree_windows(root);
+        }
+        if verification_needed {
+            crate::events::schedule_frame_verification_next_run_loop();
+        }
+    }
+
+    pub(crate) unsafe fn begin_split_resize(&mut self, cursor: (f64, f64)) -> bool {
+        if self.paused || self.external_window_drag.enforcement_suspended() {
+            return false;
+        }
+        self.cancel_split_resize();
+
+        let screens = screen_infos();
+        let groups = build_screen_groups(&screens, &self.windows);
+        let Some(focused_key) = self.focused.as_ref().map(ManagedWindow::key) else {
+            return false;
+        };
+
+        for (screen_index, group) in groups.iter().enumerate() {
+            if group.is_empty() {
+                continue;
+            }
+            let Some((root_index, root)) = self.split_roots.get(screen_index).and_then(|roots| {
+                roots
                     .iter()
-                    .any(|&index| self.windows[index].same_window(focused))
-                {
-                    focused.frame = outer;
+                    .enumerate()
+                    .find(|(_, root)| split_tree_keys(root).contains(&focused_key))
+            }) else {
+                continue;
+            };
+
+            let outer = frame_with_bottom_padding(screens[screen_index].frame, self.bottom_padding);
+            let split_frame = content_frame_below_tabs(outer, active_split_tab_rows(root, true));
+            let Some(divider) = split_divider_at_cursor(root, cursor, split_frame, 6.0) else {
+                continue;
+            };
+
+            let peer_frames = active_split_placements(root, split_frame, true)
+                .into_iter()
+                .collect();
+            self.split_resize_session = Some(SplitResizeSession {
+                screen_index,
+                root_index,
+                divider,
+                split_frame,
+                preview_root: root.clone(),
+                dragged_key: None,
+                peer_keys: HashSet::new(),
+                peer_frames,
+                shrink_stall_samples: 0,
+                resize_limit: None,
+            });
+            return true;
+        }
+
+        false
+    }
+
+    pub(crate) unsafe fn update_split_resize(&mut self, cursor: (f64, f64)) -> bool {
+        let Some(session) = self.split_resize_session.as_mut() else {
+            return false;
+        };
+        let Some(dragged_key) = session.dragged_key.clone() else {
+            return true;
+        };
+        let (effective_cursor, persistent_limit_active) = match session.resize_limit {
+            Some(limit) => match limit.clamp(cursor) {
+                Some(capped) => (capped, true),
+                None => {
+                    session.resize_limit = None;
+                    session.shrink_stall_samples = 0;
+                    (cursor, false)
+                }
+            },
+            None => (cursor, false),
+        };
+        let _ = update_split_divider_from_cursor(
+            &mut session.preview_root,
+            &session.divider,
+            effective_cursor,
+            session.split_frame,
+        );
+
+        let screen_index = session.screen_index;
+        let placements = active_split_placements(&session.preview_root, session.split_frame, true);
+        let peer_updates: Vec<(WindowKey, AXUIElementRef, Frame, Frame)> =
+            if persistent_limit_active {
+                Vec::new()
+            } else {
+                placements
+                    .iter()
+                    .filter(|(key, _)| session.peer_keys.contains(key))
+                    .filter_map(|(key, target)| {
+                        let current = session.peer_frames.get(key).copied()?;
+                        if !frame_needs_update(current, *target) {
+                            return None;
+                        }
+                        let element = self
+                            .windows
+                            .iter()
+                            .find(|window| window.key() == *key)
+                            .map(|window| window.element)?;
+                        Some((key.clone(), element, current, *target))
+                    })
+                    .collect()
+            };
+
+        let mut write_results = Vec::with_capacity(peer_updates.len());
+        let mut window_server_update = None;
+        for (key, element, current, target) in peer_updates {
+            if window_server_update.is_none() {
+                window_server_update = Some(WindowServerUpdateGuard::new());
+            }
+            let _ = set_ax_frame_from_current(element, current, target);
+            write_results.push((key, element, current, target));
+        }
+        drop(window_server_update);
+
+        let mut peer_shrink_incomplete = false;
+        let mut peer_shrink_stalled = false;
+        let mut observed_peer_frames = Vec::with_capacity(write_results.len());
+        for (key, element, current, target) in write_results {
+            let observed = ax_frame(element).unwrap_or(current);
+            if frame_is_shrinking(current, target) {
+                peer_shrink_incomplete |= frame_shrink_incomplete(current, target, observed);
+                peer_shrink_stalled |= frame_shrink_stalled(current, target, observed);
+            }
+            observed_peer_frames.push((key, observed));
+        }
+
+        let (capped, capped_placements, fractions) = {
+            let session = self
+                .split_resize_session
+                .as_mut()
+                .expect("split resize session should remain active");
+            for (key, observed) in observed_peer_frames {
+                session.peer_frames.insert(key, observed);
+            }
+
+            let capped = if persistent_limit_active {
+                true
+            } else if peer_shrink_incomplete {
+                let opposite_frames: Vec<(WindowKey, Frame)> = session
+                    .peer_frames
+                    .iter()
+                    .filter(|(key, _)| session.peer_keys.contains(*key))
+                    .map(|(key, frame)| (key.clone(), *frame))
+                    .collect();
+                let observed_cursor = split_divider_cursor_from_opposite_frames(
+                    &session.preview_root,
+                    &session.divider,
+                    &dragged_key,
+                    &opposite_frames,
+                    session.split_frame,
+                    cursor,
+                );
+                if let Some(observed_cursor) = observed_cursor {
+                    let _ = update_split_divider_from_cursor(
+                        &mut session.preview_root,
+                        &session.divider,
+                        observed_cursor,
+                        session.split_frame,
+                    );
+                    if peer_shrink_stalled {
+                        session.shrink_stall_samples =
+                            session.shrink_stall_samples.saturating_add(1);
+                        if session.shrink_stall_samples >= 2 {
+                            session.resize_limit =
+                                SplitResizeLimit::between(cursor, observed_cursor);
+                        }
+                    } else {
+                        session.shrink_stall_samples = 0;
+                    }
+                    true
+                } else {
+                    false
+                }
+            } else {
+                session.shrink_stall_samples = 0;
+                false
+            };
+            let placements =
+                active_split_placements(&session.preview_root, session.split_frame, true);
+            (
+                capped,
+                placements,
+                split_tree_leaf_fractions(&session.preview_root),
+            )
+        };
+
+        if capped {
+            let peer_keys = self
+                .split_resize_session
+                .as_ref()
+                .map(|session| session.peer_keys.clone())
+                .unwrap_or_default();
+            let mut corrections: Vec<(WindowKey, AXUIElementRef, Frame, Frame)> = capped_placements
+                .iter()
+                .filter(|(key, _)| peer_keys.contains(key) || *key == dragged_key)
+                .filter_map(|(key, target)| {
+                    let window = self.windows.iter().find(|window| window.key() == *key)?;
+                    let current = ax_frame(window.element)?;
+                    frame_needs_update(current, *target).then_some((
+                        key.clone(),
+                        window.element,
+                        current,
+                        *target,
+                    ))
+                })
+                .collect();
+            corrections.sort_by_key(|(key, _, _, _)| *key == dragged_key);
+
+            let mut window_server_update = None;
+            let mut corrected_peers = Vec::new();
+            for (key, element, current, target) in corrections {
+                if window_server_update.is_none() {
+                    window_server_update = Some(WindowServerUpdateGuard::new());
+                }
+                if set_ax_frame_from_current(element, current, target) && key != dragged_key {
+                    corrected_peers.push((key, element));
+                }
+            }
+            drop(window_server_update);
+            if let Some(session) = self.split_resize_session.as_mut() {
+                for (key, element) in corrected_peers {
+                    if let Some(observed) = ax_frame(element) {
+                        session.peer_frames.insert(key, observed);
+                    }
                 }
             }
         }
+
+        if let Some(screen) = self.known_screens.get(screen_index)
+            && let Some(space_id) = current_space_id(screen.display_id)
+            && let Some(overlay) = self
+                .overlays
+                .iter()
+                .find(|overlay| overlay.belongs_to(screen.display_id, space_id))
+        {
+            overlay.update_split_preview(&fractions);
+        }
+        true
+    }
+
+    pub(crate) unsafe fn end_split_resize(&mut self, cursor: (f64, f64)) -> bool {
+        if self.split_resize_session.is_none() {
+            return false;
+        }
+        self.update_split_resize(cursor);
+        let Some(session) = self.split_resize_session.take() else {
+            return false;
+        };
+        let Some(root) = self
+            .split_roots
+            .get_mut(session.screen_index)
+            .and_then(|roots| roots.get_mut(session.root_index))
+        else {
+            return false;
+        };
+        *root = session.preview_root;
+        let placements = active_split_placements(root, session.split_frame, true);
+        let mut verification_needed = false;
+        let mut window_server_update = None;
+        for (key, frame) in placements {
+            if let Some(window) = self.windows.iter_mut().find(|window| window.key() == key) {
+                window.frame = ax_frame(window.element).unwrap_or(Frame {
+                    x: f64::NAN,
+                    y: f64::NAN,
+                    width: f64::NAN,
+                    height: f64::NAN,
+                });
+                verification_needed |= apply_managed_frame(
+                    window,
+                    frame,
+                    &mut self.frame_transitions,
+                    &mut window_server_update,
+                    true,
+                );
+            }
+        }
+        drop(window_server_update);
+        let verification_needed = verification_needed && self.observe_frame_transitions();
+        if verification_needed {
+            crate::events::schedule_frame_verification_next_run_loop();
+        }
+
+        self.persist_state();
+        true
+    }
+
+    pub(crate) unsafe fn cancel_split_resize(&mut self) -> bool {
+        let Some(session) = self.split_resize_session.take() else {
+            return false;
+        };
+        let Some(root) = self
+            .split_roots
+            .get(session.screen_index)
+            .and_then(|roots| roots.get(session.root_index))
+        else {
+            return true;
+        };
+        let placements: Vec<(WindowKey, Frame)> =
+            active_split_placements(root, session.split_frame, true)
+                .into_iter()
+                .filter(|(key, _)| session.peer_keys.contains(key))
+                .collect();
+        let mut window_server_update = None;
+        for (key, target) in placements {
+            let Some(current) = session.peer_frames.get(&key).copied() else {
+                continue;
+            };
+            let Some(window) = self.windows.iter().find(|window| window.key() == key) else {
+                continue;
+            };
+            if !frame_needs_update(current, target) {
+                continue;
+            }
+            if window_server_update.is_none() {
+                window_server_update = Some(WindowServerUpdateGuard::new());
+            }
+            let _ = set_ax_frame_from_current(window.element, current, target);
+        }
+        true
+    }
+
+    pub(crate) fn split_resize_active(&self) -> bool {
+        self.split_resize_session.is_some()
+    }
+
+    pub(crate) fn external_window_drag_active(&self) -> bool {
+        self.external_window_drag.active
+    }
+
+    pub(crate) fn begin_external_window_drag(&mut self) -> bool {
+        if self.split_resize_session.is_some() || !self.external_window_drag.begin() {
+            return false;
+        }
+        self.frame_transitions.clear();
+        true
+    }
+
+    pub(crate) fn observe_external_window_drag_geometry(&mut self) {
+        self.external_window_drag.observe_geometry();
+    }
+
+    pub(crate) fn end_external_window_drag(&mut self) -> Option<bool> {
+        self.external_window_drag.end()
+    }
+
+    pub(crate) fn external_window_drag_settlement_pending(&self) -> bool {
+        self.external_window_drag.settlement_pending
+    }
+
+    pub(crate) fn finish_external_window_drag_settlement(&mut self) -> bool {
+        self.external_window_drag.finish_settlement()
+    }
+
+    pub(crate) unsafe fn finish_external_window_drag_settlement_if_geometry_changed(
+        &mut self,
+    ) -> bool {
+        self.external_window_drag.settlement_pending
+            && managed_cg_geometry_changed(&self.windows)
+            && self.external_window_drag.finish_settlement()
+    }
+
+    pub(crate) unsafe fn confirm_split_resize_dragged_window(&mut self, element: AXUIElementRef) {
+        let Some(key) = self
+            .windows
+            .iter()
+            .find(|window| ax_elements_equal(window.element, element))
+            .map(ManagedWindow::key)
+        else {
+            return;
+        };
+        let Some(session) = self.split_resize_session.as_mut() else {
+            return;
+        };
+        if session.dragged_key.is_some() {
+            return;
+        }
+        let Some(initial) = session.peer_frames.get(&key).copied() else {
+            return;
+        };
+        let Some(observed) = ax_frame(element) else {
+            return;
+        };
+        if !frame_needs_update(initial, observed) {
+            return;
+        }
+        let Some(peer_keys) =
+            split_divider_opposite_keys(&session.preview_root, &session.divider, &key)
+        else {
+            return;
+        };
+        session.dragged_key = Some(key);
+        session.peer_keys = peer_keys.into_iter().collect();
+        session
+            .peer_frames
+            .retain(|peer_key, _| session.peer_keys.contains(peer_key));
+    }
+
+    pub(crate) unsafe fn geometry_notification_matches_cached(
+        &mut self,
+        element: AXUIElementRef,
+    ) -> bool {
+        let Some(window_index) = self
+            .windows
+            .iter()
+            .position(|window| ax_elements_equal(window.element, element))
+        else {
+            return false;
+        };
+        let key = self.windows[window_index].key();
+        let Some(observed) = ax_frame(element) else {
+            return false;
+        };
+        let previous = self.windows[window_index].frame;
+        self.windows[window_index].frame = observed;
+
+        if let Some(transition) = self.frame_transitions.get(&key).copied() {
+            if frame_transition_reached_target(observed, transition) {
+                self.frame_transitions.remove(&key);
+            } else {
+                // A native geometry notification is evidence that the application made progress.
+                // Give the persistent target a fresh bounded reconciliation pass.
+                if frame_needs_update(observed, previous)
+                    && let Some(transition) = self.frame_transitions.get_mut(&key)
+                {
+                    transition.attempts = 0;
+                }
+                crate::events::schedule_frame_verification_next_run_loop();
+            }
+            return true;
+        }
+
+        !frame_needs_update(observed, previous)
+    }
+
+    unsafe fn observe_frame_transitions(&mut self) -> bool {
+        let pending: Vec<WindowKey> = self.frame_transitions.keys().cloned().collect();
+        for key in pending {
+            let Some(window) = self.windows.iter_mut().find(|window| window.key() == key) else {
+                self.frame_transitions.remove(&key);
+                continue;
+            };
+            let Some(observed) = ax_frame(window.element) else {
+                continue;
+            };
+            window.frame = observed;
+            if self
+                .frame_transitions
+                .get(&key)
+                .is_some_and(|transition| frame_transition_reached_target(observed, *transition))
+            {
+                self.frame_transitions.remove(&key);
+            }
+        }
+        !self.frame_transitions.is_empty()
+    }
+
+    pub(crate) unsafe fn verify_frame_transitions(&mut self) {
+        if self.split_resize_session.is_some()
+            || self.external_window_drag.enforcement_suspended()
+            || self.frame_transitions.is_empty()
+        {
+            return;
+        }
+        if !self.observe_frame_transitions() {
+            return;
+        }
+
+        let pending: Vec<(WindowKey, Frame)> = self
+            .frame_transitions
+            .iter()
+            .map(|(key, transition)| (key.clone(), transition.target))
+            .collect();
+        let mut verification_needed = false;
+        let mut window_server_update = None;
+
+        for (key, target) in pending {
+            let Some(window) = self.windows.iter_mut().find(|window| window.key() == key) else {
+                self.frame_transitions.remove(&key);
+                continue;
+            };
+            if frame_needs_update(window.frame, target) {
+                verification_needed |= apply_managed_frame(
+                    window,
+                    target,
+                    &mut self.frame_transitions,
+                    &mut window_server_update,
+                    false,
+                );
+            } else {
+                self.frame_transitions.remove(&key);
+            }
+        }
+
+        drop(window_server_update);
+        let verification_needed = verification_needed && self.observe_frame_transitions();
+        if verification_needed {
+            crate::events::schedule_frame_verification_next_run_loop();
+        }
+    }
+
+    unsafe fn apply_current_layout_and_overlays(&mut self) {
+        let screens = screen_infos();
+        let groups = build_screen_groups(&screens, &self.windows);
+        self.apply_layout(&screens, &groups);
+        self.update_overlays_if_visible(&screens, &groups);
+    }
+
+    unsafe fn update_overlays_if_visible(&mut self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {
+        if overlay_refresh_action(
+            self.paused,
+            self.space_overlay_suppressed,
+            self.fullscreen_overlay_suppressed,
+            false,
+        ) != OverlayRefreshAction::Update
+        {
+            return;
+        }
+        self.ensure_active_overlays(screens);
+        self.update_overlays(screens, groups);
     }
 
     pub(crate) unsafe fn redraw_overlays_if_visible(&mut self) {
@@ -950,27 +1978,50 @@ impl WindowManager {
         let screens = screen_infos();
         self.known_screens = screens.clone();
         self.update_menu_bar_frames(&screens);
-        self.ensure_overlay_count(screens.len());
+        self.ensure_active_overlays(&screens);
         let groups = build_screen_groups(&screens, &self.windows);
         self.update_overlays(&screens, &groups);
     }
 
     pub(crate) unsafe fn update_overlays(&self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {
-        for (screen_index, overlay) in self.overlays.iter().enumerate() {
+        for (screen_index, screen) in screens.iter().enumerate() {
+            let Some(space_id) = current_space_id(screen.display_id) else {
+                continue;
+            };
+            let Some(overlay) = self
+                .overlays
+                .iter()
+                .find(|overlay| overlay.belongs_to(screen.display_id, space_id))
+            else {
+                continue;
+            };
+            let split_roots = self
+                .split_roots
+                .get(screen_index)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
             let Some(group) = groups.get(screen_index) else {
-                overlay.hide();
+                if split_roots.is_empty() {
+                    overlay.hide_tabs();
+                } else {
+                    overlay.suspend_input();
+                }
                 continue;
             };
 
+            let visible_keys: HashSet<WindowKey> = group
+                .iter()
+                .map(|&index| self.windows[index].key())
+                .collect();
+            if split_forest_has_completely_missing_root(split_roots, &visible_keys) {
+                overlay.suspend_input();
+                continue;
+            }
             if group.is_empty() {
                 overlay.hide_tabs();
                 continue;
             }
 
-            let split_root = self
-                .split_roots
-                .get(screen_index)
-                .and_then(|root| root.as_ref());
             let windows: Vec<ManagedWindow> = group
                 .iter()
                 .map(|&index| self.windows[index].clone())
@@ -988,25 +2039,35 @@ impl WindowManager {
             overlay.update(
                 &windows,
                 focused,
-                frame_with_bottom_padding(screens[screen_index].frame, self.bottom_padding),
+                frame_with_bottom_padding(screen.frame, self.bottom_padding),
                 self.menu_bar_frames.get(screen_index).copied().flatten(),
-                split_root,
+                split_roots,
                 self.pending_split.as_ref(),
             );
         }
         self.sync_display_chrome_visibility(screens, groups);
     }
 
-    unsafe fn sync_display_chrome_visibility(
-        &self,
-        _screens: &[ScreenInfo],
-        groups: &[Vec<usize>],
-    ) {
-        for (screen_index, overlay) in self.overlays.iter().enumerate() {
+    unsafe fn sync_display_chrome_visibility(&self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {
+        for (screen_index, screen) in screens.iter().enumerate() {
+            let Some(space_id) = current_space_id(screen.display_id) else {
+                continue;
+            };
+            let Some(overlay) = self
+                .overlays
+                .iter()
+                .find(|overlay| overlay.belongs_to(screen.display_id, space_id))
+            else {
+                continue;
+            };
             let has_managed_windows = groups
                 .get(screen_index)
                 .is_some_and(|group| !group.is_empty());
-            if !has_managed_windows {
+            let has_preserved_split = self
+                .split_roots
+                .get(screen_index)
+                .is_some_and(|roots| !roots.is_empty());
+            if !has_managed_windows && !has_preserved_split {
                 overlay.hide_tabs();
             }
         }
@@ -1030,7 +2091,7 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn set_split_mode(&mut self, orientation: SplitOrientation) {
-        self.refresh();
+        self.cancel_split_resize();
         let Some(anchor) = self.focused.as_ref().map(|window| window.key()) else {
             return;
         };
@@ -1048,7 +2109,7 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn turn_off_tab_mode(&mut self) {
-        self.refresh();
+        self.cancel_split_resize();
         let Some(focused) = self.focused.as_ref() else {
             return;
         };
@@ -1062,12 +2123,19 @@ impl WindowManager {
         };
         let screen_index =
             screen_index_for_frame(&screens, self.windows[focused_index].frame).unwrap_or(0);
-        if let Some(root) = self.split_roots.get_mut(screen_index) {
-            *root = None;
+        let current_focused_key = self.windows[focused_index].key();
+        let previous_focused_key = focused.key();
+        if let Some(roots) = self.split_roots.get_mut(screen_index)
+            && let Some(root_index) = roots.iter().position(|root| {
+                let keys = split_tree_keys(root);
+                keys.contains(&current_focused_key) || keys.contains(&previous_focused_key)
+            })
+        {
+            roots.remove(root_index);
         }
         self.pending_split = None;
+        self.apply_current_layout_and_overlays();
         self.persist_state();
-        self.refresh();
         eprintln!("i3osx: released tab/split tree on current monitor");
     }
 
@@ -1075,27 +2143,44 @@ impl WindowManager {
         &mut self,
         screens: &[ScreenInfo],
         groups: &[Vec<usize>],
-    ) {
+    ) -> bool {
         let Some(pending) = self.pending_split.clone() else {
-            return;
+            return false;
         };
         let Some(focused) = self.focused.as_ref() else {
-            return;
+            return false;
         };
         let focused_key = focused.key();
 
-        let Some(focused_index) = self
+        let focused_index = if let Some(index) = self
             .windows
             .iter()
             .position(|window| window.key() == focused_key)
-        else {
-            return;
+        {
+            index
+        } else if let Some(index) = self
+            .windows
+            .iter()
+            .position(|window| window.same_window(focused))
+        {
+            eprintln!("i3osx: resolved focused window by element/window-id after key churn");
+            index
+        } else if let Some(index) = self
+            .windows
+            .iter()
+            .position(|window| window.matches(focused))
+        {
+            eprintln!("i3osx: resolved focused window by frame after key churn");
+            index
+        } else {
+            return false;
         };
         let screen_index =
             screen_index_for_frame(screens, self.windows[focused_index].frame).unwrap_or(0);
         let Some(group) = groups.get(screen_index) else {
-            return;
+            return false;
         };
+        let focused_key = self.windows[focused_index].key();
 
         let mut anchor_key = pending.anchor.clone();
         if !group
@@ -1107,7 +2192,7 @@ impl WindowManager {
                     "i3osx: pending split anchor disappeared before insertion; cancelling split"
                 );
                 self.pending_split = None;
-                return;
+                return false;
             };
             eprintln!("i3osx: resolved pending split anchor after window-id/title churn");
             self.replace_window_key_in_state(&anchor_key, &resolved_anchor);
@@ -1115,22 +2200,21 @@ impl WindowManager {
         }
 
         if focused_key == anchor_key {
-            return;
+            return false;
         }
 
-        let root = self.split_roots[screen_index].take();
-        self.split_roots[screen_index] = Some(insert_split_delta(
-            root,
+        insert_split_into_forest(
+            &mut self.split_roots[screen_index],
             anchor_key,
             focused_key,
             pending.orientation,
-        ));
+        );
         self.pending_split = None;
-        self.persist_state();
         eprintln!(
             "i3osx: inserted focused window into {:?} split",
             pending.orientation
         );
+        true
     }
 
     pub(crate) fn resolve_window_key_in_group(
@@ -1167,25 +2251,54 @@ impl WindowManager {
             .map(|window| window.key())
     }
 
-    pub(crate) fn reconcile_split_roots(&mut self) {
-        let current_keys: HashSet<WindowKey> =
-            self.windows.iter().map(|window| window.key()).collect();
-        let mut changed = false;
-        for root in &mut self.split_roots {
-            if let Some(existing) = root.take() {
-                let previous_keys = split_tree_leaf_keys(&existing);
-                *root = prune_split_root(existing, &current_keys);
-                let current_keys = root.as_ref().map(split_tree_leaf_keys).unwrap_or_default();
-                changed |= previous_keys != current_keys;
+    pub(crate) fn reconcile_split_roots(&mut self, groups: &[Vec<usize>]) -> bool {
+        let previous_keys: Vec<Vec<Vec<WindowKey>>> = self
+            .split_roots
+            .iter()
+            .map(|roots| roots.iter().map(split_tree_leaf_keys).collect())
+            .collect();
+        let mut reassigned = vec![Vec::new(); self.split_roots.len().max(groups.len())];
+
+        for (original_screen, root) in self
+            .split_roots
+            .iter_mut()
+            .enumerate()
+            .flat_map(|(screen_index, roots)| roots.drain(..).map(move |root| (screen_index, root)))
+        {
+            let root_keys = split_tree_keys(&root);
+            let preferred_key = self
+                .focused
+                .as_ref()
+                .map(ManagedWindow::key)
+                .filter(|key| root_keys.contains(key));
+            let target_screen = preferred_key
+                .into_iter()
+                .chain(split_tree_leaf_keys(&root))
+                .find_map(|key| self.windows.iter().position(|window| window.key() == key))
+                .and_then(|window_index| {
+                    groups
+                        .iter()
+                        .position(|group| group.contains(&window_index))
+                })
+                .unwrap_or(original_screen)
+                .min(reassigned.len().saturating_sub(1));
+            if let Some(roots) = reassigned.get_mut(target_screen) {
+                roots.push(root);
             }
         }
-        if changed {
-            self.persist_state();
-        }
+
+        self.split_roots = reassigned;
+        let current_root_keys: Vec<Vec<Vec<WindowKey>>> = self
+            .split_roots
+            .iter()
+            .map(|roots| roots.iter().map(split_tree_leaf_keys).collect())
+            .collect();
+        previous_keys != current_root_keys
     }
 
     pub(crate) unsafe fn toggle_floating(&mut self) {
-        let target = discover_focused_window().or_else(|| discover_frontmost_window());
+        self.cancel_split_resize();
+        let target = discover_frontmost_window();
         let Some(window) = target else {
             eprintln!("i3osx: no focused window to toggle floating");
             return;
@@ -1224,7 +2337,7 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn move_offset(&mut self, offset: isize) {
-        self.refresh();
+        self.cancel_split_resize();
         if self.windows.is_empty() {
             return;
         }
@@ -1244,10 +2357,11 @@ impl WindowManager {
         let Some(group) = groups.get(screen_index).filter(|group| group.len() > 1) else {
             return;
         };
-        let root = self
-            .split_roots
-            .get_mut(screen_index)
-            .and_then(|root| root.as_mut());
+        let root = self.split_roots.get_mut(screen_index).and_then(|roots| {
+            roots
+                .iter_mut()
+                .find(|root| split_tree_keys(root).contains(&focused_key))
+        });
 
         if let Some(root) = root {
             let split_keys = split_tree_keys(root);
@@ -1267,8 +2381,8 @@ impl WindowManager {
                     self.windows[focused_index].title,
                     if offset < 0 { "left" } else { "right" }
                 );
+                self.apply_current_layout_and_overlays();
                 self.persist_state();
-                self.refresh();
                 return;
             }
         }
@@ -1278,7 +2392,8 @@ impl WindowManager {
             &self.windows,
             self.split_roots
                 .get(screen_index)
-                .and_then(|root| root.as_ref()),
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
         );
         if base_sequence.len() <= 1 {
             return;
@@ -1300,17 +2415,17 @@ impl WindowManager {
             return;
         };
         self.tab_order.swap(focused_order_index, other_order_index);
+        self.apply_current_layout_and_overlays();
         self.persist_state();
         eprintln!(
             "i3osx: moved '{}' {} in base tab bar",
             self.windows[focused_index].title,
             if offset < 0 { "left" } else { "right" }
         );
-        self.refresh();
     }
 
     pub(crate) unsafe fn focus_offset(&mut self, offset: isize) {
-        self.refresh();
+        self.cancel_split_resize();
         if self.windows.is_empty() {
             return;
         }
@@ -1335,7 +2450,8 @@ impl WindowManager {
             &self.windows,
             self.split_roots
                 .get(screen_index)
-                .and_then(|root| root.as_ref()),
+                .map(Vec::as_slice)
+                .unwrap_or_default(),
         );
         if sequence.is_empty() {
             return;
@@ -1352,22 +2468,27 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn focus_window(&mut self, index: usize) {
+        self.cancel_split_resize();
         let window = self.windows[index].clone();
-        self.focus_native_window(&window);
-
+        self.claim_native_focus(&window);
         self.focused = Some(window);
+        self.focused_is_authoritative = true;
         let screens = screen_infos();
-        self.ensure_overlay_count(screens.len());
         self.ensure_split_root_count(screens.len());
         let groups = build_screen_groups(&screens, &self.windows);
         let signature = window_set_signature(&self.windows);
         let current_focus = self.focused.clone();
         self.remember_space_focus(&signature, current_focus.as_ref());
+        let state_changed = self.reconcile_split_roots(&groups);
+        let state_changed = self.consume_pending_split(&screens, &groups) || state_changed;
         self.apply_layout(&screens, &groups);
-        self.update_overlays(&screens, &groups);
+        self.update_overlays_if_visible(&screens, &groups);
+        if state_changed {
+            self.persist_state();
+        }
     }
 
-    pub(crate) unsafe fn focus_native_window(&self, window: &ManagedWindow) {
+    pub(crate) unsafe fn claim_native_focus(&self, window: &ManagedWindow) {
         let app = AXUIElementCreateApplication(window.pid);
         if !app.is_null() {
             let _ = AXUIElementSetAttributeValue(
@@ -1399,21 +2520,124 @@ impl WindowManager {
     }
 }
 
+unsafe fn apply_managed_frame(
+    window: &mut ManagedWindow,
+    target: Frame,
+    transitions: &mut HashMap<WindowKey, FrameTransition>,
+    window_server_update: &mut Option<WindowServerUpdateGuard>,
+    restart_stalled_transition: bool,
+) -> bool {
+    const MAX_ATTEMPTS: u8 = 4;
+
+    let key = window.key();
+    if !frame_needs_update(window.frame, target) {
+        transitions.remove(&key);
+        return false;
+    }
+
+    let Some(attempts) = next_frame_transition_attempt(
+        transitions.get(&key).copied(),
+        target,
+        MAX_ATTEMPTS,
+        restart_stalled_transition,
+    ) else {
+        return false;
+    };
+
+    transitions.insert(key, FrameTransition { target, attempts });
+    if window_server_update.is_none() {
+        *window_server_update = Some(WindowServerUpdateGuard::new());
+    }
+    let _managed_write = ManagedAxGeometryWriteGuard::new();
+    let _ = set_ax_managed_frame_from_current(window.element, window.frame, target);
+    true
+}
+
+fn next_frame_transition_attempt(
+    transition: Option<FrameTransition>,
+    target: Frame,
+    max_attempts: u8,
+    restart_stalled_transition: bool,
+) -> Option<u8> {
+    let Some(transition) =
+        transition.filter(|transition| !frame_needs_update(transition.target, target))
+    else {
+        return Some(1);
+    };
+    if transition.attempts < max_attempts {
+        return Some(transition.attempts + 1);
+    }
+    restart_stalled_transition.then_some(1)
+}
+
+fn frame_is_shrinking(current: Frame, target: Frame) -> bool {
+    const TOLERANCE: f64 = 0.5;
+    target.width < current.width - TOLERANCE || target.height < current.height - TOLERANCE
+}
+
+fn frame_shrink_incomplete(current: Frame, target: Frame, observed: Frame) -> bool {
+    const TOLERANCE: f64 = 0.5;
+    let width_incomplete =
+        target.width < current.width - TOLERANCE && observed.width > target.width + TOLERANCE;
+    let height_incomplete =
+        target.height < current.height - TOLERANCE && observed.height > target.height + TOLERANCE;
+    width_incomplete || height_incomplete
+}
+
+fn frame_shrink_stalled(current: Frame, target: Frame, observed: Frame) -> bool {
+    const TOLERANCE: f64 = 0.5;
+    let width_stalled =
+        target.width < current.width - TOLERANCE && observed.width >= current.width - TOLERANCE;
+    let height_stalled =
+        target.height < current.height - TOLERANCE && observed.height >= current.height - TOLERANCE;
+    width_stalled || height_stalled
+}
+
+fn frame_transition_reached_target(observed: Frame, transition: FrameTransition) -> bool {
+    !frame_needs_update(observed, transition.target)
+}
+
 fn should_restore_space_focus(signature_changed: bool, space_change_pending: bool) -> bool {
     signature_changed && space_change_pending
 }
 
 fn resolve_refresh_focus<T>(
-    observed: Option<T>,
+    authoritative_observed: Option<T>,
+    inferred_observed: Option<T>,
     recalled: Option<T>,
     previous: Option<T>,
     cold_start: Option<T>,
 ) -> (Option<T>, bool) {
-    let restore_recalled = observed.is_none() && recalled.is_some();
+    if let Some(observed) = authoritative_observed {
+        return (Some(observed), true);
+    }
     (
-        observed.or(recalled).or(previous).or(cold_start),
-        restore_recalled,
+        inferred_observed.or(recalled).or(previous).or(cold_start),
+        false,
     )
+}
+
+fn should_handoff_tabbed_split_slot(
+    source: &WindowKey,
+    target: &WindowKey,
+    source_frame: Frame,
+    target_frame: Frame,
+    space_change_pending: bool,
+    matching_split_slots: usize,
+) -> bool {
+    !space_change_pending
+        && matching_split_slots == 1
+        && source.pid == target.pid
+        && source.bundle_id == target.bundle_id
+        && source.window_id != target.window_id
+        && frame_delta(source_frame, target_frame) < 24.0
+}
+
+fn window_key_metadata_matches(left: &WindowKey, right: &WindowKey) -> bool {
+    left.pid == right.pid
+        && left.bundle_id == right.bundle_id
+        && left.window_id == right.window_id
+        && left.title == right.title
 }
 
 fn window_set_signature(windows: &[ManagedWindow]) -> Vec<WindowKey> {
@@ -1435,20 +2659,12 @@ fn sort_window_signature(signature: &mut [WindowKey]) {
 fn split_roots_for_transition(
     previous_signature: &[WindowKey],
     current_signature: &[WindowKey],
-    current_roots: &[Option<SplitNode>],
+    current_roots: &[Vec<SplitNode>],
     history: &[SpaceSplitState],
     explicit_space_change: bool,
     screen_count: usize,
-) -> Option<Vec<Option<SplitNode>>> {
-    if previous_signature == current_signature {
-        return None;
-    }
-
-    let shares_window = previous_signature
-        .iter()
-        .any(|previous| current_signature.contains(previous));
-    let cold_start = previous_signature.is_empty() && history.is_empty();
-    if cold_start || (!explicit_space_change && shares_window) {
+) -> Option<Vec<Vec<SplitNode>>> {
+    if previous_signature == current_signature || !explicit_space_change {
         return None;
     }
 
@@ -1460,10 +2676,41 @@ fn split_roots_for_transition(
         return Some(state.roots.clone());
     }
 
-    Some(vec![None; screen_count.max(current_roots.len())])
+    Some(vec![Vec::new(); screen_count.max(current_roots.len())])
 }
 
-fn has_meaningful_split_roots(roots: &[Option<SplitNode>]) -> bool {
+fn split_forest_has_completely_missing_root(
+    roots: &[SplitNode],
+    visible_keys: &HashSet<WindowKey>,
+) -> bool {
+    roots.iter().any(|root| {
+        split_tree_leaf_keys(root)
+            .iter()
+            .all(|key| !visible_keys.contains(key))
+    })
+}
+
+fn remove_key_from_split_forests(forests: &mut [Vec<SplitNode>], key: &WindowKey) -> bool {
+    let mut changed = false;
+    for forest in forests {
+        let roots = std::mem::take(forest);
+        *forest = roots
+            .into_iter()
+            .filter_map(|root| {
+                let mut valid_keys = split_tree_keys(&root);
+                if !valid_keys.remove(key) {
+                    return Some(root);
+                }
+                changed = true;
+                prune_split_root(root, &valid_keys)
+            })
+            .collect();
+    }
+    changed
+}
+
+#[cfg(test)]
+fn has_meaningful_split_roots(roots: &[Vec<SplitNode>]) -> bool {
     roots
         .iter()
         .flatten()
@@ -1549,6 +2796,110 @@ mod manager_state_tests {
     }
 
     #[test]
+    fn tabbed_window_handoff_uses_native_identity_not_title() {
+        let source = key(1);
+        let mut target = key(2);
+        target.title = "Completely different project title".to_string();
+        let frame = Frame {
+            x: 720.0,
+            y: 44.0,
+            width: 720.0,
+            height: 856.0,
+        };
+
+        assert!(should_handoff_tabbed_split_slot(
+            &source, &target, frame, frame, false, 1
+        ));
+        assert!(!should_handoff_tabbed_split_slot(
+            &source, &target, frame, frame, true, 1
+        ));
+        assert!(!should_handoff_tabbed_split_slot(
+            &source, &target, frame, frame, false, 2
+        ));
+    }
+
+    #[test]
+    fn direct_window_drag_refreshes_immediately_after_release() {
+        let mut drag = ExternalWindowDrag::default();
+
+        assert!(drag.begin());
+        drag.observe_geometry();
+        assert_eq!(drag.end(), Some(true));
+        assert!(!drag.enforcement_suspended());
+    }
+
+    #[test]
+    fn mission_control_drag_waits_for_native_settlement_after_release() {
+        let mut drag = ExternalWindowDrag::default();
+
+        assert!(drag.begin());
+        assert_eq!(drag.end(), Some(false));
+        assert!(drag.enforcement_suspended());
+        assert!(drag.finish_settlement());
+        assert!(!drag.enforcement_suspended());
+        assert_eq!(drag.end(), None);
+    }
+
+    #[test]
+    fn stalled_automated_frame_target_is_retained_until_a_new_enforcement_pass() {
+        let target = Frame {
+            x: 0.0,
+            y: 44.0,
+            width: 1440.0,
+            height: 856.0,
+        };
+        let stalled = FrameTransition {
+            target,
+            attempts: 4,
+        };
+
+        assert_eq!(
+            next_frame_transition_attempt(Some(stalled), target, 4, false),
+            None
+        );
+        assert_eq!(
+            next_frame_transition_attempt(Some(stalled), target, 4, true),
+            Some(1)
+        );
+    }
+
+    #[test]
+    fn automated_frame_transition_completes_only_at_the_observed_target() {
+        let transition = FrameTransition {
+            target: Frame {
+                x: 720.0,
+                y: 44.0,
+                width: 720.0,
+                height: 856.0,
+            },
+            attempts: 1,
+        };
+
+        assert!(!frame_transition_reached_target(
+            Frame {
+                x: 0.0,
+                y: 22.0,
+                width: 1440.0,
+                height: 878.0,
+            },
+            transition,
+        ));
+        assert!(!frame_transition_reached_target(
+            Frame {
+                x: 720.0,
+                y: 44.0,
+                width: 1440.0,
+                height: 878.0,
+            },
+            transition,
+        ));
+        assert!(frame_transition_reached_target(
+            transition.target,
+            transition
+        ));
+    }
+
+    #[test]
     fn transient_window_churn_never_triggers_space_focus_restoration() {
         assert!(!should_restore_space_focus(true, false));
         assert!(!should_restore_space_focus(false, false));
@@ -1557,24 +2908,58 @@ mod manager_state_tests {
 
     #[test]
     fn observed_split_focus_wins_over_stale_space_history() {
-        let (focused, restore_recalled) = resolve_refresh_focus(
+        let (focused, authoritative) = resolve_refresh_focus(
             Some("new split window"),
+            None,
             Some("previous split window"),
             Some("previous split window"),
             None,
         );
 
         assert_eq!(focused, Some("new split window"));
-        assert!(!restore_recalled);
+        assert!(authoritative);
     }
 
     #[test]
-    fn space_focus_is_restored_only_without_an_observed_managed_window() {
-        let (focused, restore_recalled) =
-            resolve_refresh_focus(None, Some("remembered window"), Some("old window"), None);
+    fn missing_ax_focus_uses_history_only_for_internal_layout_selection() {
+        let (focused, authoritative) = resolve_refresh_focus(
+            None,
+            None,
+            Some("remembered window"),
+            Some("old window"),
+            None,
+        );
 
         assert_eq!(focused, Some("remembered window"));
-        assert!(restore_recalled);
+        assert!(!authoritative);
+    }
+
+    #[test]
+    fn pid_only_focus_inference_never_owns_native_focus() {
+        let (focused, authoritative) = resolve_refresh_focus(
+            None,
+            Some("only window from frontmost pid"),
+            Some("remembered window"),
+            None,
+            None,
+        );
+
+        assert_eq!(focused, Some("only window from frontmost pid"));
+        assert!(!authoritative);
+    }
+
+    #[test]
+    fn unconfirmed_cmd_tab_focus_updates_selection_without_owning_native_focus() {
+        let (focused, authoritative) = resolve_refresh_focus(
+            None,
+            Some("frontmost app window"),
+            None,
+            Some("previous app window"),
+            None,
+        );
+
+        assert_eq!(focused, Some("frontmost app window"));
+        assert!(!authoritative);
     }
 
     #[test]
@@ -1603,28 +2988,31 @@ mod manager_state_tests {
         let nested = SplitNode::Split {
             orientation: SplitOrientation::Horizontal,
             children: vec![SplitNode::Leaf(key(2)), SplitNode::Leaf(key(3))],
+            weights: vec![1.0, 1.0],
         };
         let split_a = SplitNode::Split {
             orientation: SplitOrientation::Vertical,
             children: vec![SplitNode::Leaf(key(1)), nested],
+            weights: vec![1.0, 1.0],
         };
         let history = vec![SpaceSplitState {
             signature: space_a.clone(),
-            roots: vec![Some(split_a)],
+            roots: vec![vec![split_a]],
         }];
 
         let roots_on_b =
             split_roots_for_transition(&space_a, &space_b, &history[0].roots, &history, true, 1)
                 .unwrap();
-        assert!(roots_on_b[0].is_none());
+        assert!(roots_on_b[0].is_empty());
 
         let restored =
             split_roots_for_transition(&space_b, &space_a, &roots_on_b, &history, true, 1).unwrap();
-        let restored = restored[0].as_ref().expect("split should be restored");
+        let restored = restored[0].first().expect("split should be restored");
         assert_eq!(split_tree_leaf_keys(restored), vec![key(1), key(2), key(3)]);
         let SplitNode::Split {
             orientation,
             children,
+            ..
         } = restored
         else {
             panic!("outer split should be preserved");
@@ -1643,28 +3031,81 @@ mod manager_state_tests {
     fn ordinary_window_changes_keep_the_current_space_split_tree() {
         let previous = vec![key(1), key(2)];
         let current = vec![key(1), key(2), key(3)];
-        let roots = vec![Some(SplitNode::Split {
+        let roots = vec![vec![SplitNode::Split {
             orientation: SplitOrientation::Horizontal,
             children: vec![SplitNode::Leaf(key(1)), SplitNode::Leaf(key(2))],
-        })];
+            weights: vec![1.0, 1.0],
+        }]];
 
         assert!(split_roots_for_transition(&previous, &current, &roots, &[], false, 1).is_none());
+    }
+
+    #[test]
+    fn ordinary_wholesale_discovery_churn_never_clears_split_trees() {
+        let previous = vec![key(1), key(2)];
+        let current = vec![key(3), key(4)];
+        let roots = vec![vec![SplitNode::Split {
+            orientation: SplitOrientation::Horizontal,
+            children: vec![SplitNode::Leaf(key(1)), SplitNode::Leaf(key(2))],
+            weights: vec![1.0, 1.0],
+        }]];
+
+        assert!(split_roots_for_transition(&previous, &current, &roots, &[], false, 1).is_none());
+    }
+
+    #[test]
+    fn completely_missing_split_root_preserves_the_existing_overlay() {
+        let root = SplitNode::Split {
+            orientation: SplitOrientation::Horizontal,
+            children: vec![SplitNode::Leaf(key(1)), SplitNode::Leaf(key(2))],
+            weights: vec![1.0, 1.0],
+        };
+
+        assert!(split_forest_has_completely_missing_root(
+            std::slice::from_ref(&root),
+            &HashSet::from([key(3)])
+        ));
+        assert!(!split_forest_has_completely_missing_root(
+            std::slice::from_ref(&root),
+            &HashSet::from([key(2), key(3)])
+        ));
+    }
+
+    #[test]
+    fn explicit_window_destruction_only_removes_its_own_split_tree() {
+        let first = SplitNode::Split {
+            orientation: SplitOrientation::Horizontal,
+            children: vec![SplitNode::Leaf(key(1)), SplitNode::Leaf(key(2))],
+            weights: vec![1.0, 1.0],
+        };
+        let second = SplitNode::Split {
+            orientation: SplitOrientation::Vertical,
+            children: vec![SplitNode::Leaf(key(3)), SplitNode::Leaf(key(4))],
+            weights: vec![1.0, 1.0],
+        };
+        let mut forests = vec![vec![first, second]];
+
+        assert!(remove_key_from_split_forests(&mut forests, &key(2)));
+        assert_eq!(forests[0].len(), 1);
+        assert_eq!(split_tree_leaf_keys(&forests[0][0]), vec![key(3), key(4)]);
     }
 
     #[test]
     fn same_space_overlap_does_not_restore_an_older_exact_snapshot() {
         let previous = vec![key(1), key(2), key(3)];
         let current = vec![key(1), key(2)];
-        let live_roots = vec![Some(SplitNode::Split {
+        let live_roots = vec![vec![SplitNode::Split {
             orientation: SplitOrientation::Horizontal,
             children: vec![SplitNode::Leaf(key(2)), SplitNode::Leaf(key(1))],
-        })];
+            weights: vec![1.0, 1.0],
+        }]];
         let stale_history = vec![SpaceSplitState {
             signature: current.clone(),
-            roots: vec![Some(SplitNode::Split {
+            roots: vec![vec![SplitNode::Split {
                 orientation: SplitOrientation::Vertical,
                 children: vec![SplitNode::Leaf(key(1)), SplitNode::Leaf(key(2))],
-            })],
+                weights: vec![1.0, 1.0],
+            }]],
         }];
 
         assert!(
@@ -1675,11 +3116,12 @@ mod manager_state_tests {
 
     #[test]
     fn persisted_restore_requires_a_complete_split_not_one_matching_leaf() {
-        let partial = vec![Some(SplitNode::Leaf(key(1)))];
-        let complete = vec![Some(SplitNode::Split {
+        let partial = vec![vec![SplitNode::Leaf(key(1))]];
+        let complete = vec![vec![SplitNode::Split {
             orientation: SplitOrientation::Vertical,
             children: vec![SplitNode::Leaf(key(1)), SplitNode::Leaf(key(2))],
-        })];
+            weights: vec![1.0, 1.0],
+        }]];
 
         assert!(!has_meaningful_split_roots(&partial));
         assert!(has_meaningful_split_roots(&complete));

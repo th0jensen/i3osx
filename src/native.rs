@@ -1,3 +1,5 @@
+#[cfg(test)]
+use crate::config::WindowRule;
 use crate::config::{AppConfig, PersistentWindowKey, RuleAction};
 use crate::model::{
     CGPoint, CGSize, ChromeIdentity, Frame, ManagedWindow, ScreenInfo, normalize_window_title,
@@ -8,16 +10,88 @@ use core_foundation::base::{CFRelease, CFRetain, CFTypeRef};
 use core_foundation::string::CFStringRef;
 use libc::{c_char, c_int, c_long, c_uint, c_void, pid_t};
 use objc::{class, msg_send, sel, sel_impl};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::ffi::{CStr, CString};
 
 use std::ptr;
 
+pub(crate) unsafe fn event_cursor_position_ax(event: id) -> Option<(f64, f64)> {
+    if event == nil {
+        return None;
+    }
+    let cg_event: CGEventRef = msg_send![event, CGEvent];
+    if cg_event.is_null() {
+        return None;
+    }
+    let point = CGEventGetLocation(cg_event);
+    Some((point.x, point.y))
+}
+
+pub(crate) unsafe fn current_cursor_position_ax() -> Option<(f64, f64)> {
+    let event = CGEventCreate(ptr::null());
+    if event.is_null() {
+        return None;
+    }
+    let point = CGEventGetLocation(event);
+    CFRelease(event as CFTypeRef);
+    Some((point.x, point.y))
+}
+
 pub(crate) const TAB_HEIGHT: f64 = 22.0;
 pub(crate) const MENU_BAR_REVEAL_STRIP: f64 = 3.0;
 
 pub(crate) struct AutoreleasePoolGuard(id);
+
+// AX exposes window position and size as separate writes. This short-lived
+// WindowServer transaction prevents their intermediate geometry from being presented.
+pub(crate) struct WindowServerUpdateGuard {
+    connection: c_int,
+    active: bool,
+}
+
+thread_local! {
+    static MANAGED_AX_GEOMETRY_WRITE_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+pub(crate) struct ManagedAxGeometryWriteGuard;
+
+impl ManagedAxGeometryWriteGuard {
+    pub(crate) fn new() -> Self {
+        MANAGED_AX_GEOMETRY_WRITE_DEPTH.with(|depth| depth.set(depth.get().saturating_add(1)));
+        Self
+    }
+}
+
+impl Drop for ManagedAxGeometryWriteGuard {
+    fn drop(&mut self) {
+        MANAGED_AX_GEOMETRY_WRITE_DEPTH.with(|depth| depth.set(depth.get().saturating_sub(1)));
+    }
+}
+
+pub(crate) fn managed_ax_geometry_write_active() -> bool {
+    MANAGED_AX_GEOMETRY_WRITE_DEPTH.with(|depth| depth.get() != 0)
+}
+
+impl WindowServerUpdateGuard {
+    pub(crate) unsafe fn new() -> Self {
+        let connection = SLSMainConnectionID();
+        Self {
+            connection,
+            active: connection != 0 && SLSDisableUpdate(connection) == 0,
+        }
+    }
+}
+
+impl Drop for WindowServerUpdateGuard {
+    fn drop(&mut self) {
+        if self.active {
+            unsafe {
+                let _ = SLSReenableUpdate(self.connection);
+            }
+        }
+    }
+}
 
 impl AutoreleasePoolGuard {
     pub(crate) unsafe fn new() -> Self {
@@ -40,14 +114,21 @@ pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_CAN_JOIN_ALL_SPACES: u64 = 1 << 0
 #[cfg(test)]
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE: u64 = 1 << 1;
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_TRANSIENT: u64 = 1 << 3;
+#[cfg(test)]
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_STATIONARY: u64 = 1 << 4;
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE: u64 = 1 << 6;
+#[cfg(test)]
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_AUXILIARY: u64 = 1 << 8;
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_NONE: u64 = 1 << 9;
 pub(crate) const NS_EVENT_MASK_LEFT_MOUSE_DOWN: u64 = 1 << 1;
+pub(crate) const NS_EVENT_MASK_LEFT_MOUSE_UP: u64 = 1 << 2;
 pub(crate) const NS_EVENT_MASK_RIGHT_MOUSE_DOWN: u64 = 1 << 3;
 pub(crate) const NS_EVENT_MASK_MOUSE_MOVED: u64 = 1 << 5;
+pub(crate) const NS_EVENT_MASK_LEFT_MOUSE_DRAGGED: u64 = 1 << 6;
+pub(crate) const NS_EVENT_TYPE_LEFT_MOUSE_DOWN: u64 = 1;
+pub(crate) const NS_EVENT_TYPE_LEFT_MOUSE_UP: u64 = 2;
 pub(crate) const NS_EVENT_TYPE_MOUSE_MOVED: u64 = 5;
+pub(crate) const NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED: u64 = 6;
 
 pub(crate) const K_AX_VALUE_CGPOINT_TYPE: AXValueType = 1;
 pub(crate) const K_AX_VALUE_CGSIZE_TYPE: AXValueType = 2;
@@ -59,11 +140,9 @@ pub(crate) unsafe fn ax_elements_equal(left: AXUIElementRef, right: AXUIElementR
             && CFEqual(left as CFTypeRef, right as CFTypeRef) != 0)
 }
 
-pub(crate) fn screensaver_panel_collection_behavior() -> u64 {
-    NS_WINDOW_COLLECTION_BEHAVIOR_CAN_JOIN_ALL_SPACES
-        | NS_WINDOW_COLLECTION_BEHAVIOR_STATIONARY
-        | NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE
-        | NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_AUXILIARY
+pub(crate) unsafe fn native_window_id(element: AXUIElementRef) -> Option<u32> {
+    let mut window_id = 0_u32;
+    (_AXUIElementGetWindow(element, &mut window_id) == 0 && window_id != 0).then_some(window_id)
 }
 
 pub(crate) fn chrome_panel_collection_behavior() -> u64 {
@@ -73,12 +152,18 @@ pub(crate) fn chrome_panel_collection_behavior() -> u64 {
         | NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_NONE
 }
 
+pub(crate) fn tab_panel_collection_behavior() -> u64 {
+    NS_WINDOW_COLLECTION_BEHAVIOR_TRANSIENT
+        | NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE
+        | NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_NONE
+}
+
 #[cfg(test)]
 mod overlay_collection_behavior_tests {
     use super::*;
 
     #[test]
-    fn tab_bar_and_spacebar_are_replicated_without_joining_fullscreen_spaces() {
+    fn spacebar_is_replicated_without_joining_fullscreen_spaces() {
         let behavior = chrome_panel_collection_behavior();
 
         assert_ne!(
@@ -105,6 +190,23 @@ mod overlay_collection_behavior_tests {
                 | NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE
                 | NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_NONE
         );
+    }
+
+    #[test]
+    fn tab_bar_stays_local_to_its_native_space() {
+        let behavior = tab_panel_collection_behavior();
+
+        assert_eq!(
+            behavior & NS_WINDOW_COLLECTION_BEHAVIOR_CAN_JOIN_ALL_SPACES,
+            0
+        );
+        assert_eq!(
+            behavior & NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE,
+            0
+        );
+        assert_ne!(behavior & NS_WINDOW_COLLECTION_BEHAVIOR_TRANSIENT, 0);
+        assert_ne!(behavior & NS_WINDOW_COLLECTION_BEHAVIOR_IGNORES_CYCLE, 0);
+        assert_ne!(behavior & NS_WINDOW_COLLECTION_BEHAVIOR_FULL_SCREEN_NONE, 0);
     }
 }
 
@@ -238,7 +340,6 @@ pub(crate) unsafe fn screen_infos() -> Vec<ScreenInfo> {
     let screens: id = msg_send![class!(NSScreen), screens];
     let count: usize = msg_send![screens, count];
     let screen_height = main_screen_height();
-    let primary_display_id = CGMainDisplayID();
     let mut result = Vec::new();
 
     for index in 0..count {
@@ -259,7 +360,6 @@ pub(crate) unsafe fn screen_infos() -> Vec<ScreenInfo> {
 
         result.push(ScreenInfo {
             display_id,
-            is_primary: display_id == primary_display_id,
             frame: Frame {
                 x: visible_frame.origin.x,
                 y: visible_top_ax_y.max(0.0),
@@ -284,7 +384,6 @@ pub(crate) unsafe fn screen_infos() -> Vec<ScreenInfo> {
         };
         result.push(ScreenInfo {
             display_id: 0,
-            is_primary: true,
             frame,
             physical_frame: frame,
         });
@@ -293,15 +392,29 @@ pub(crate) unsafe fn screen_infos() -> Vec<ScreenInfo> {
     result
 }
 
-pub(crate) unsafe fn display_space_indices(display_id: u32) -> Vec<(usize, bool)> {
+pub(crate) unsafe fn current_space_id(display_id: u32) -> Option<u64> {
     let uuid = CGDisplayCreateUUIDFromDisplayID(display_id);
     if uuid.is_null() {
-        return Vec::new();
+        return None;
     }
     let uuid_string = CFUUIDCreateString(ptr::null(), uuid);
-    let connection = SLSMainConnectionID();
-    let current_space_id = SLSManagedDisplayGetCurrentSpace(connection, uuid_string);
-    let managed_displays = SLSCopyManagedDisplaySpaces(connection);
+    let space_id = if uuid_string.is_null() {
+        0
+    } else {
+        SLSManagedDisplayGetCurrentSpace(SLSMainConnectionID(), uuid_string)
+    };
+    if !uuid_string.is_null() {
+        CFRelease(uuid_string as CFTypeRef);
+    }
+    CFRelease(uuid);
+    (space_id != 0).then_some(space_id)
+}
+
+pub(crate) unsafe fn display_space_indices(display_id: u32) -> Vec<(usize, bool)> {
+    let Some(current_space_id) = current_space_id(display_id) else {
+        return Vec::new();
+    };
+    let managed_displays = SLSCopyManagedDisplaySpaces(SLSMainConnectionID());
     let spaces_key = NSString::alloc(nil).init_str("Spaces");
     let mut result = Vec::new();
     let mut global_index = 1_usize;
@@ -332,10 +445,6 @@ pub(crate) unsafe fn display_space_indices(display_id: u32) -> Vec<(usize, bool)
         CFRelease(managed_displays as CFTypeRef);
     }
     let _: () = msg_send![spaces_key, release];
-    if !uuid_string.is_null() {
-        CFRelease(uuid_string as CFTypeRef);
-    }
-    CFRelease(uuid);
     result
 }
 
@@ -400,13 +509,91 @@ pub(crate) fn intersection_area(a: Frame, b: Frame) -> f64 {
     width * height
 }
 
+fn position_needs_update(current: Frame, target: Frame) -> bool {
+    !current.x.is_finite()
+        || !current.y.is_finite()
+        || (current.x - target.x)
+            .abs()
+            .max((current.y - target.y).abs())
+            > 0.5
+}
+
+fn size_needs_update(current: Frame, target: Frame) -> bool {
+    !current.width.is_finite()
+        || !current.height.is_finite()
+        || (current.width - target.width)
+            .abs()
+            .max((current.height - target.height).abs())
+            > 0.5
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum FrameUpdateOrder {
+    PositionThenSize,
+    SizeThenPosition,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum ManagedFrameUpdatePlan {
+    None,
+    Position,
+    Size,
+    PositionSizePosition,
+    SizePositionSize,
+}
+
+fn frame_update_order(current: Frame, target: Frame) -> FrameUpdateOrder {
+    const TOLERANCE: f64 = 0.5;
+    if !current.width.is_finite()
+        || !current.height.is_finite()
+        || target.width < current.width - TOLERANCE
+        || target.height < current.height - TOLERANCE
+    {
+        FrameUpdateOrder::SizeThenPosition
+    } else {
+        FrameUpdateOrder::PositionThenSize
+    }
+}
+
+fn managed_frame_update_plan(current: Frame, target: Frame) -> ManagedFrameUpdatePlan {
+    match (
+        position_needs_update(current, target),
+        size_needs_update(current, target),
+        frame_update_order(current, target),
+    ) {
+        (false, false, _) => ManagedFrameUpdatePlan::None,
+        (true, false, _) => ManagedFrameUpdatePlan::Position,
+        (false, true, _) => ManagedFrameUpdatePlan::Size,
+        (true, true, FrameUpdateOrder::SizeThenPosition) => {
+            ManagedFrameUpdatePlan::SizePositionSize
+        }
+        (true, true, FrameUpdateOrder::PositionThenSize) => {
+            ManagedFrameUpdatePlan::PositionSizePosition
+        }
+    }
+}
+
 pub(crate) fn frame_needs_update(current: Frame, target: Frame) -> bool {
-    frame_delta(current, target) > 1.0
+    position_needs_update(current, target) || size_needs_update(current, target)
 }
 
 #[cfg(test)]
 mod frame_update_tests {
     use super::*;
+
+    #[test]
+    fn managed_geometry_write_guard_tracks_nested_writes() {
+        assert!(!managed_ax_geometry_write_active());
+        let outer = ManagedAxGeometryWriteGuard::new();
+        assert!(managed_ax_geometry_write_active());
+        {
+            let _inner = ManagedAxGeometryWriteGuard::new();
+            assert!(managed_ax_geometry_write_active());
+        }
+        assert!(managed_ax_geometry_write_active());
+        drop(outer);
+        assert!(!managed_ax_geometry_write_active());
+    }
 
     #[test]
     pub(crate) fn ignores_subpixel_frame_differences() {
@@ -427,6 +614,24 @@ mod frame_update_tests {
     }
 
     #[test]
+    fn ignores_accumulated_subpixel_differences_per_component() {
+        let current = Frame {
+            x: 10.0,
+            y: 20.0,
+            width: 800.0,
+            height: 600.0,
+        };
+        let target = Frame {
+            x: 10.4,
+            y: 20.4,
+            width: 800.4,
+            height: 600.4,
+        };
+
+        assert!(!frame_needs_update(current, target));
+    }
+
+    #[test]
     pub(crate) fn applies_meaningful_frame_differences() {
         let current = Frame {
             x: 10.0,
@@ -441,6 +646,54 @@ mod frame_update_tests {
 
         assert!(frame_needs_update(current, target));
     }
+
+    #[test]
+    fn shrinking_precedes_moving_to_avoid_native_position_clamping() {
+        let full_screen = Frame {
+            x: 0.0,
+            y: 44.0,
+            width: 1440.0,
+            height: 856.0,
+        };
+        let right_split = Frame {
+            x: 720.0,
+            width: 720.0,
+            ..full_screen
+        };
+
+        assert_eq!(
+            frame_update_order(full_screen, right_split),
+            FrameUpdateOrder::SizeThenPosition
+        );
+        assert_eq!(
+            managed_frame_update_plan(full_screen, right_split),
+            ManagedFrameUpdatePlan::SizePositionSize
+        );
+    }
+
+    #[test]
+    fn moving_precedes_growing_to_avoid_native_size_clamping() {
+        let full_screen = Frame {
+            x: 0.0,
+            y: 44.0,
+            width: 1440.0,
+            height: 856.0,
+        };
+        let right_split = Frame {
+            x: 720.0,
+            width: 720.0,
+            ..full_screen
+        };
+
+        assert_eq!(
+            frame_update_order(right_split, full_screen),
+            FrameUpdateOrder::PositionThenSize
+        );
+        assert_eq!(
+            managed_frame_update_plan(right_split, full_screen),
+            ManagedFrameUpdatePlan::PositionSizePosition
+        );
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -449,6 +702,18 @@ pub(crate) struct CGWindowSnapshot {
     owner_pid: pid_t,
     title: Option<String>,
     frame: Frame,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DisplayTopologyFingerprint {
+    pub(crate) screens: Vec<(u32, [i64; 4], [i64; 4])>,
+    pub(crate) windows: Vec<(pid_t, Option<u32>, [i64; 4], bool)>,
+}
+
+impl DisplayTopologyFingerprint {
+    pub(crate) fn all_managed_windows_visible(&self) -> bool {
+        self.windows.iter().all(|(_, _, _, visible)| *visible)
+    }
 }
 
 pub(crate) unsafe fn cg_window_snapshots() -> Vec<CGWindowSnapshot> {
@@ -502,15 +767,67 @@ pub(crate) unsafe fn cg_window_snapshots() -> Vec<CGWindowSnapshot> {
     snapshots
 }
 
+fn topology_frame_key(frame: Frame) -> [i64; 4] {
+    [frame.x, frame.y, frame.width, frame.height].map(|value| (value * 2.0).round() as i64)
+}
+
+pub(crate) unsafe fn display_topology_fingerprint(
+    windows: &[ManagedWindow],
+) -> DisplayTopologyFingerprint {
+    let mut screens: Vec<(u32, [i64; 4], [i64; 4])> = screen_infos()
+        .into_iter()
+        .map(|screen| {
+            (
+                screen.display_id,
+                topology_frame_key(screen.frame),
+                topology_frame_key(screen.physical_frame),
+            )
+        })
+        .collect();
+    screens.sort_unstable();
+
+    let snapshots = cg_window_snapshots();
+    let mut window_fingerprints = Vec::with_capacity(windows.len());
+    for window in windows {
+        let snapshot = window.window_id.and_then(|window_id| {
+            snapshots.iter().find(|snapshot| {
+                snapshot.owner_pid == window.pid && snapshot.window_id == window_id
+            })
+        });
+        let visible = window.window_id.is_none() || snapshot.is_some();
+        let frame = snapshot.map_or(window.frame, |snapshot| snapshot.frame);
+        window_fingerprints.push((
+            window.pid,
+            window.window_id,
+            topology_frame_key(frame),
+            visible,
+        ));
+    }
+    window_fingerprints.sort_unstable();
+
+    DisplayTopologyFingerprint {
+        screens,
+        windows: window_fingerprints,
+    }
+}
+
 pub(crate) fn on_screen_window_id_for(
     snapshots: &[CGWindowSnapshot],
     pid: pid_t,
     frame: Frame,
     title: &str,
 ) -> Option<u32> {
-    snapshots
+    let pid_snapshots: Vec<&CGWindowSnapshot> = snapshots
         .iter()
         .filter(|snapshot| snapshot.owner_pid == pid)
+        .collect();
+
+    if pid_snapshots.len() == 1 {
+        return Some(pid_snapshots[0].window_id);
+    }
+
+    pid_snapshots
+        .iter()
         .filter_map(|snapshot| {
             let frame_score = frame_delta(snapshot.frame, frame);
             let overlap = intersection_area(snapshot.frame, frame);
@@ -525,9 +842,9 @@ pub(crate) fn on_screen_window_id_for(
             Some((frame_score, !title_matches, snapshot.window_id))
         })
         .min_by(|left, right| {
-            left.1
-                .cmp(&right.1)
-                .then_with(|| left.0.total_cmp(&right.0))
+            left.0
+                .total_cmp(&right.0)
+                .then_with(|| left.1.cmp(&right.1))
         })
         .map(|(_, _, window_id)| window_id)
 }
@@ -567,7 +884,7 @@ mod on_screen_window_tests {
     }
 
     #[test]
-    pub(crate) fn rejects_same_pid_and_title_without_a_frame_match() {
+    fn single_pid_snapshot_is_unambiguous_during_animation() {
         let snapshots = [snapshot(
             42,
             123,
@@ -579,8 +896,79 @@ mod on_screen_window_tests {
                 height: 700.0,
             },
         )];
+        // A single on-screen window for the process remains identifiable while
+        // AX and CG report different transient frames during an app animation.
         let off_space_frame = Frame {
             x: 1200.0,
+            y: 0.0,
+            width: 900.0,
+            height: 700.0,
+        };
+
+        assert_eq!(
+            on_screen_window_id_for(&snapshots, 123, off_space_frame, "Editor"),
+            Some(42)
+        );
+    }
+
+    #[test]
+    fn exact_frame_beats_a_stale_title_match() {
+        let exact_frame = Frame {
+            x: 100.0,
+            y: 80.0,
+            width: 900.0,
+            height: 700.0,
+        };
+        let snapshots = [
+            snapshot(42, 123, "Old project", exact_frame),
+            snapshot(
+                43,
+                123,
+                "New project",
+                Frame {
+                    x: 120.0,
+                    y: 80.0,
+                    width: 900.0,
+                    height: 700.0,
+                },
+            ),
+        ];
+
+        assert_eq!(
+            on_screen_window_id_for(&snapshots, 123, exact_frame, "New project"),
+            Some(42)
+        );
+    }
+
+    #[test]
+    pub(crate) fn multiple_pid_snapshots_still_require_frame_match() {
+        let snapshots = [
+            snapshot(
+                42,
+                123,
+                "Editor",
+                Frame {
+                    x: 0.0,
+                    y: 0.0,
+                    width: 900.0,
+                    height: 700.0,
+                },
+            ),
+            snapshot(
+                43,
+                123,
+                "Editor 2",
+                Frame {
+                    x: 1000.0,
+                    y: 0.0,
+                    width: 900.0,
+                    height: 700.0,
+                },
+            ),
+        ];
+        // Far enough from both snapshots that neither frame overlaps meaningfully.
+        let off_space_frame = Frame {
+            x: 2000.0,
             y: 0.0,
             width: 900.0,
             height: 700.0,
@@ -654,18 +1042,46 @@ pub(crate) fn same_chrome_candidate(previous: &ChromeIdentity, current: &Managed
 
 pub(crate) fn chrome_match_score(previous: &ChromeIdentity, current: &ManagedWindow) -> f64 {
     let mut score = frame_delta(previous.frame, current.frame);
-    if previous.key.title == current.title {
-        score -= 1_000.0;
-    }
     if previous.key.window_id == current.window_id {
         score -= 10_000.0;
     }
     score
 }
 
-pub(crate) unsafe fn window_id_for_ax_window(pid: pid_t, frame: Frame, title: &str) -> Option<u32> {
+pub(crate) unsafe fn window_id_for_ax_window(
+    element: AXUIElementRef,
+    pid: pid_t,
+    frame: Frame,
+    title: &str,
+) -> Option<u32> {
+    native_window_id(element).or_else(|| {
+        let snapshots = cg_window_snapshots();
+        on_screen_window_id_for(&snapshots, pid, frame, title)
+    })
+}
+
+pub(crate) unsafe fn cg_window_is_on_screen(pid: pid_t, window_id: u32) -> bool {
+    cg_window_snapshots()
+        .iter()
+        .any(|snapshot| snapshot.owner_pid == pid && snapshot.window_id == window_id)
+}
+
+pub(crate) unsafe fn order_window_front_without_focus(window_id: u32) -> bool {
+    const SLS_ORDER_ABOVE: c_int = 1;
+    SLSOrderWindow(SLSMainConnectionID(), window_id, SLS_ORDER_ABOVE, 0) == 0
+}
+
+pub(crate) unsafe fn managed_cg_geometry_changed(windows: &[ManagedWindow]) -> bool {
     let snapshots = cg_window_snapshots();
-    on_screen_window_id_for(&snapshots, pid, frame, title)
+    windows.iter().any(|window| {
+        let Some(window_id) = window.window_id else {
+            return false;
+        };
+        snapshots
+            .iter()
+            .find(|snapshot| snapshot.owner_pid == window.pid && snapshot.window_id == window_id)
+            .is_none_or(|snapshot| frame_needs_update(window.frame, snapshot.frame))
+    })
 }
 
 pub(crate) unsafe fn main_screen_height() -> f64 {
@@ -691,7 +1107,7 @@ pub(crate) unsafe fn discover_windows(
     let count: usize = msg_send![apps, count];
     let current_pid = std::process::id() as pid_t;
     let cg_windows = cg_window_snapshots();
-    let mut cg_match_counts = HashMap::new();
+    let mut claimed_cg_window_ids = HashSet::new();
     let mut windows = Vec::new();
 
     for index in 0..count {
@@ -699,7 +1115,7 @@ pub(crate) unsafe fn discover_windows(
         let pid: pid_t = msg_send![app, processIdentifier];
         let policy: c_long = msg_send![app, activationPolicy];
 
-        if pid == current_pid || policy != 0 || crate::screensaver::owns_process(pid) {
+        if pid == current_pid {
             continue;
         }
 
@@ -709,17 +1125,56 @@ pub(crate) unsafe fn discover_windows(
         }
         let app_display_name = app_name(app);
 
+        // Accessory apps (policy != 0) are skipped unless they are explicitly opted in:
+        // Steam's visible windows live in the accessory "Steam Helper" process, and other
+        // helper-style apps can be opted in with an explicit `manage` rule. Per-window
+        // rules (ignore/floating) are still evaluated below, so an `ignore` rule for an
+        // opted-in accessory bundle still wins.
+        if policy != 0
+            && !accessory_policy_allows_management(
+                config,
+                bundle_id.as_deref(),
+                app_display_name.as_deref(),
+            )
+        {
+            continue;
+        }
+
         let app_ax = AXUIElementCreateApplication(pid);
         if app_ax.is_null() {
             continue;
         }
 
         let mut value: CFTypeRef = ptr::null();
-        if AXUIElementCopyAttributeValue(app_ax, ax_string("AXWindows"), &mut value) != 0
-            || value.is_null()
-        {
-            CFRelease(app_ax as CFTypeRef);
-            continue;
+        let mut windows_missing =
+            AXUIElementCopyAttributeValue(app_ax, ax_string("AXWindows"), &mut value) != 0
+                || value.is_null();
+        if !windows_missing && CFArrayGetCount(value as CFArrayRef) == 0 {
+            windows_missing = true;
+        }
+        if windows_missing {
+            // Chromium/CEF and Electron apps (like Steam Helper) expose no AX windows until
+            // manual accessibility and the enhanced UI are enabled on the application element.
+            if !value.is_null() {
+                CFRelease(value);
+                value = ptr::null();
+            }
+            let _ = AXUIElementSetAttributeValue(
+                app_ax,
+                ax_string("AXManualAccessibility"),
+                kCFBooleanTrue as CFTypeRef,
+            );
+            let _ = AXUIElementSetAttributeValue(
+                app_ax,
+                ax_string("AXEnhancedUserInterface"),
+                kCFBooleanTrue as CFTypeRef,
+            );
+            if AXUIElementCopyAttributeValue(app_ax, ax_string("AXWindows"), &mut value) != 0
+                || value.is_null()
+            {
+                CFRelease(app_ax as CFTypeRef);
+                continue;
+            }
         }
 
         let window_count = CFArrayGetCount(value as CFArrayRef);
@@ -753,15 +1208,28 @@ pub(crate) unsafe fn discover_windows(
                 .filter(|title| !title.is_empty())
                 .or_else(|| app_display_name.clone())
                 .unwrap_or_else(|| "Untitled".to_string());
-            if crate::screensaver::is_screensaver_title(&raw_title) {
-                continue;
-            }
-            // AXWindows includes other Spaces; only manage windows present in the on-screen CG list.
-            let Some(window_id) = on_screen_window_id_for(&cg_windows, pid, frame, &raw_title)
-            else {
+            // AXWindows includes other Spaces. Prefer the native AX→CG identity and reject
+            // off-Space AX elements before using frame/title inference as a compatibility fallback.
+            let native_id = native_window_id(element);
+            let window_id = if let Some(native_id) = native_id {
+                cg_windows
+                    .iter()
+                    .any(|snapshot| snapshot.owner_pid == pid && snapshot.window_id == native_id)
+                    .then_some(native_id)
+            } else {
+                let available: Vec<CGWindowSnapshot> = cg_windows
+                    .iter()
+                    .filter(|snapshot| !claimed_cg_window_ids.contains(&snapshot.window_id))
+                    .cloned()
+                    .collect();
+                on_screen_window_id_for(&available, pid, frame, &raw_title)
+            };
+            let Some(window_id) = window_id else {
                 continue;
             };
-            *cg_match_counts.entry(window_id).or_insert(0_usize) += 1;
+            if !claimed_cg_window_ids.insert(window_id) {
+                continue;
+            }
             let title = normalize_window_title(
                 &raw_title,
                 bundle_id.as_deref(),
@@ -801,15 +1269,6 @@ pub(crate) unsafe fn discover_windows(
         CFRelease(app_ax as CFTypeRef);
     }
 
-    // Public APIs do not expose an AX-to-Space identity. If multiple AX windows claim the same
-    // visible CG window, omit them rather than moving an arbitrary off-Space element.
-    windows.retain(|window| {
-        window
-            .window_id
-            .and_then(|window_id| cg_match_counts.get(&window_id))
-            == Some(&1)
-    });
-
     windows.sort_by(|a, b| {
         if (a.frame.y - b.frame.y).abs() > 8.0 {
             a.frame.y.total_cmp(&b.frame.y)
@@ -819,104 +1278,6 @@ pub(crate) unsafe fn discover_windows(
     });
 
     windows
-}
-
-pub(crate) unsafe fn frontmost_application_pid() -> Option<pid_t> {
-    let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
-    let app: id = msg_send![workspace, frontmostApplication];
-    (app != nil).then(|| msg_send![app, processIdentifier])
-}
-
-pub(crate) unsafe fn ax_window_with_title(pid: pid_t, title: &str) -> Option<AXUIElementRef> {
-    let app = AXUIElementCreateApplication(pid);
-    if app.is_null() {
-        return None;
-    }
-    let mut value: CFTypeRef = ptr::null();
-    if AXUIElementCopyAttributeValue(app, ax_string("AXWindows"), &mut value) != 0
-        || value.is_null()
-    {
-        CFRelease(app as CFTypeRef);
-        return None;
-    }
-
-    let mut found = None;
-    for index in 0..CFArrayGetCount(value as CFArrayRef) {
-        let window = CFArrayGetValueAtIndex(value as CFArrayRef, index) as AXUIElementRef;
-        if !window.is_null() && ax_string_value(window, "AXTitle").as_deref() == Some(title) {
-            CFRetain(window as CFTypeRef);
-            found = Some(window);
-            break;
-        }
-    }
-    CFRelease(value);
-    CFRelease(app as CFTypeRef);
-    found
-}
-
-pub(crate) unsafe fn ax_window_id(element: AXUIElementRef) -> Option<u32> {
-    let mut wid: u32 = 0;
-    if _AXUIElementGetWindow(element, &mut wid) == 0 && wid != 0 {
-        Some(wid)
-    } else {
-        None
-    }
-}
-
-pub(crate) unsafe fn ax_first_window_for_pid(pid: pid_t) -> Option<AXUIElementRef> {
-    let app = AXUIElementCreateApplication(pid);
-    if app.is_null() {
-        return None;
-    }
-    let mut value: CFTypeRef = ptr::null();
-    if AXUIElementCopyAttributeValue(app, ax_string("AXWindows"), &mut value) != 0
-        || value.is_null()
-    {
-        CFRelease(app as CFTypeRef);
-        return None;
-    }
-
-    let mut found = None;
-    let count = CFArrayGetCount(value as CFArrayRef);
-    if count > 0 {
-        let window = CFArrayGetValueAtIndex(value as CFArrayRef, 0) as AXUIElementRef;
-        if !window.is_null() {
-            CFRetain(window as CFTypeRef);
-            found = Some(window);
-        }
-    }
-    CFRelease(value);
-    CFRelease(app as CFTypeRef);
-    found
-}
-
-pub(crate) unsafe fn cg_window_id_with_title(pid: pid_t, title: &str) -> Option<u32> {
-    cg_window_snapshots()
-        .into_iter()
-        .find(|window| window.owner_pid == pid && window.title.as_deref() == Some(title))
-        .map(|window| window.window_id)
-}
-
-pub(crate) unsafe fn configure_screensaver_window(window_id: u32) {
-    const K_CGS_MODAL_WINDOW_TAG_BIT: u32 = 1 << 31;
-    const K_CGS_HIGH_QUALITY_RESAMPLING_TAG_BIT: u32 = 1 << 4;
-    const K_CGS_IGNORE_FOR_EXPOSE_TAG_BIT: u32 = 1 << 7;
-    const K_CGS_STICKY_TAG_BIT: u32 = 1 << 11;
-    let mut tags = [
-        K_CGS_STICKY_TAG_BIT
-            | K_CGS_MODAL_WINDOW_TAG_BIT
-            | K_CGS_HIGH_QUALITY_RESAMPLING_TAG_BIT
-            | K_CGS_IGNORE_FOR_EXPOSE_TAG_BIT,
-        0,
-    ];
-    let connection = SLSMainConnectionID();
-    let _ = SLSSetWindowTags(connection, window_id, tags.as_mut_ptr(), 64);
-    let _ = SLSSetWindowLevel(connection, window_id, CGWindowLevelForKey(13));
-    let _ = SLSOrderWindow(connection, window_id, 1, window_id);
-}
-
-pub(crate) unsafe fn order_out_screensaver_window(window_id: u32) {
-    let _ = SLSOrderWindow(SLSMainConnectionID(), window_id, -1, 0);
 }
 
 pub(crate) unsafe fn running_application_pids() -> HashSet<pid_t> {
@@ -934,7 +1295,7 @@ pub(crate) unsafe fn running_application_pids() -> HashSet<pid_t> {
     pids
 }
 
-pub(crate) unsafe fn discover_frontmost_window() -> Option<ManagedWindow> {
+pub(crate) unsafe fn discover_frontmost_focus() -> Option<ManagedWindow> {
     let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
     let app: id = msg_send![workspace, frontmostApplication];
     if app == nil {
@@ -955,6 +1316,9 @@ pub(crate) unsafe fn discover_frontmost_window() -> Option<ManagedWindow> {
     let focused_result =
         AXUIElementCopyAttributeValue(app_ax, ax_string("AXFocusedWindow"), &mut value);
     if focused_result != 0 || value.is_null() {
+        if !value.is_null() {
+            CFRelease(value);
+        }
         value = ptr::null();
         let _ = AXUIElementCopyAttributeValue(app_ax, ax_string("AXMainWindow"), &mut value);
     }
@@ -975,7 +1339,7 @@ pub(crate) unsafe fn discover_frontmost_window() -> Option<ManagedWindow> {
     Some(ManagedWindow {
         pid,
         bundle_id: bundle_id.clone(),
-        window_id: window_id_for_ax_window(pid, frame, &raw_title),
+        window_id: window_id_for_ax_window(element, pid, frame, &raw_title),
         title: normalize_window_title(
             &raw_title,
             bundle_id.as_deref(),
@@ -987,41 +1351,8 @@ pub(crate) unsafe fn discover_frontmost_window() -> Option<ManagedWindow> {
     })
 }
 
-pub(crate) unsafe fn discover_focused_window() -> Option<ManagedWindow> {
-    let system = AXUIElementCreateSystemWide();
-    if system.is_null() {
-        return None;
-    }
-
-    let mut value: CFTypeRef = ptr::null();
-    let result = AXUIElementCopyAttributeValue(system, ax_string("AXFocusedWindow"), &mut value);
-    CFRelease(system as CFTypeRef);
-
-    if result != 0 || value.is_null() {
-        return None;
-    }
-
-    let element = value as AXUIElementRef;
-    let mut pid: pid_t = 0;
-    let _ = AXUIElementGetPid(element, &mut pid);
-
-    let frame = ax_frame(element).unwrap_or_default();
-    let bundle_id = running_app_bundle_id(pid);
-    let app_display_name = running_app_name(pid);
-    let raw_title = ax_string_value(element, "AXTitle").unwrap_or_else(|| "Untitled".to_string());
-    Some(ManagedWindow {
-        pid,
-        bundle_id: bundle_id.clone(),
-        window_id: window_id_for_ax_window(pid, frame, &raw_title),
-        title: normalize_window_title(
-            &raw_title,
-            bundle_id.as_deref(),
-            app_display_name.as_deref(),
-        ),
-        frame,
-        element,
-        manager_index: 0,
-    })
+pub(crate) unsafe fn discover_frontmost_window() -> Option<ManagedWindow> {
+    discover_frontmost_focus()
 }
 
 pub(crate) unsafe fn is_real_window(element: AXUIElementRef) -> bool {
@@ -1054,6 +1385,21 @@ pub(crate) unsafe fn is_tilable_window(_app: id, element: AXUIElementRef) -> boo
 
 pub(crate) fn is_never_managed_application(bundle_id: Option<&str>) -> bool {
     bundle_id == Some("com.apple.Terminal")
+}
+
+pub(crate) fn is_manageable_accessory_application(bundle_id: Option<&str>) -> bool {
+    // Steam's visible windows are owned by the accessory "Steam Helper" process
+    // (activationPolicy = accessory); the regular Steam app owns no visible windows.
+    bundle_id == Some("com.valvesoftware.steam.helper")
+}
+
+pub(crate) fn accessory_policy_allows_management(
+    config: &AppConfig,
+    bundle_id: Option<&str>,
+    app_name: Option<&str>,
+) -> bool {
+    is_manageable_accessory_application(bundle_id)
+        || rule_action_for_window(config, bundle_id, app_name, "") == Some(RuleAction::Manage)
 }
 
 pub(crate) fn rule_action_for_window(
@@ -1123,6 +1469,97 @@ mod application_exclusion_tests {
             Some(RuleAction::Ignore)
         );
     }
+
+    #[test]
+    fn steam_helper_is_a_built_in_manageable_accessory() {
+        assert!(is_manageable_accessory_application(Some(
+            "com.valvesoftware.steam.helper"
+        )));
+        assert!(!is_manageable_accessory_application(Some(
+            "com.valvesoftware.steam"
+        )));
+        assert!(!is_manageable_accessory_application(Some(
+            "com.apple.finder"
+        )));
+        assert!(!is_manageable_accessory_application(None));
+    }
+
+    #[test]
+    fn steam_helper_passes_the_accessory_policy_gate_by_default() {
+        assert!(accessory_policy_allows_management(
+            &AppConfig::default(),
+            Some("com.valvesoftware.steam.helper"),
+            Some("Steam Helper"),
+        ));
+        assert!(!accessory_policy_allows_management(
+            &AppConfig::default(),
+            Some("com.example.accessory"),
+            Some("Accessory"),
+        ));
+    }
+
+    #[test]
+    fn explicit_manage_rule_opts_in_other_accessory_apps() {
+        let mut config = AppConfig::default();
+        config.rules.push(WindowRule {
+            action: RuleAction::Manage,
+            bundle_id: Some("com.example.helper".to_string()),
+            app_name: None,
+            title_contains: None,
+        });
+
+        assert!(accessory_policy_allows_management(
+            &config,
+            Some("com.example.helper"),
+            Some("Example Helper"),
+        ));
+        assert!(!accessory_policy_allows_management(
+            &config,
+            Some("com.example.other"),
+            Some("Other"),
+        ));
+    }
+
+    #[test]
+    fn ignore_and_floating_rules_do_not_opt_in_accessory_apps() {
+        for action in [RuleAction::Ignore, RuleAction::Floating] {
+            let mut config = AppConfig::default();
+            config.rules.push(WindowRule {
+                action,
+                bundle_id: Some("com.example.helper".to_string()),
+                app_name: None,
+                title_contains: None,
+            });
+
+            assert!(!accessory_policy_allows_management(
+                &config,
+                Some("com.example.helper"),
+                Some("Example Helper"),
+            ));
+        }
+    }
+
+    #[test]
+    fn user_ignore_rule_still_wins_for_steam_helper_windows() {
+        let mut config = AppConfig::default();
+        config.rules.push(WindowRule {
+            action: RuleAction::Ignore,
+            bundle_id: Some("com.valvesoftware.steam.helper".to_string()),
+            app_name: None,
+            title_contains: None,
+        });
+
+        assert_eq!(
+            rule_action_for_window(
+                &config,
+                Some("com.valvesoftware.steam.helper"),
+                Some("Steam Helper"),
+                "Steam",
+            ),
+            Some(RuleAction::Ignore),
+            "an explicit ignore rule must still exclude opted-in accessory windows"
+        );
+    }
 }
 
 pub(crate) unsafe fn ax_attribute_settable(element: AXUIElementRef, attribute: &str) -> bool {
@@ -1131,44 +1568,98 @@ pub(crate) unsafe fn ax_attribute_settable(element: AXUIElementRef, attribute: &
         && settable != 0
 }
 
-pub(crate) unsafe fn set_ax_frame(element: AXUIElementRef, frame: Frame) -> bool {
+unsafe fn set_ax_position(element: AXUIElementRef, target: Frame) -> bool {
     let position = CGPoint {
-        x: frame.x,
-        y: frame.y,
+        x: target.x,
+        y: target.y,
     };
-    let size = CGSize {
-        width: frame.width,
-        height: frame.height,
-    };
-
-    let position_value = AXValueCreate(
+    let value = AXValueCreate(
         K_AX_VALUE_CGPOINT_TYPE,
         &position as *const _ as *const c_void,
     );
-    let size_value = AXValueCreate(K_AX_VALUE_CGSIZE_TYPE, &size as *const _ as *const c_void);
-
-    if position_value.is_null() || size_value.is_null() {
-        if !position_value.is_null() {
-            CFRelease(position_value as CFTypeRef);
-        }
-        if !size_value.is_null() {
-            CFRelease(size_value as CFTypeRef);
-        }
+    if value.is_null() {
         return false;
     }
+    let succeeded =
+        AXUIElementSetAttributeValue(element, ax_string("AXPosition"), value as CFTypeRef) == 0;
+    CFRelease(value as CFTypeRef);
+    succeeded
+}
 
-    let position_result = AXUIElementSetAttributeValue(
-        element,
-        ax_string("AXPosition"),
-        position_value as CFTypeRef,
-    );
-    let size_result =
-        AXUIElementSetAttributeValue(element, ax_string("AXSize"), size_value as CFTypeRef);
+unsafe fn set_ax_size(element: AXUIElementRef, target: Frame) -> bool {
+    let size = CGSize {
+        width: target.width,
+        height: target.height,
+    };
+    let value = AXValueCreate(K_AX_VALUE_CGSIZE_TYPE, &size as *const _ as *const c_void);
+    if value.is_null() {
+        return false;
+    }
+    let succeeded =
+        AXUIElementSetAttributeValue(element, ax_string("AXSize"), value as CFTypeRef) == 0;
+    CFRelease(value as CFTypeRef);
+    succeeded
+}
 
-    CFRelease(position_value as CFTypeRef);
-    CFRelease(size_value as CFTypeRef);
+pub(crate) unsafe fn set_ax_frame_from_current(
+    element: AXUIElementRef,
+    current: Frame,
+    target: Frame,
+) -> bool {
+    let update_position = position_needs_update(current, target);
+    let update_size = size_needs_update(current, target);
+    match (
+        update_position,
+        update_size,
+        frame_update_order(current, target),
+    ) {
+        (false, false, _) => true,
+        (true, false, _) => set_ax_position(element, target),
+        (false, true, _) => set_ax_size(element, target),
+        (true, true, FrameUpdateOrder::SizeThenPosition) => {
+            set_ax_size(element, target) & set_ax_position(element, target)
+        }
+        (true, true, FrameUpdateOrder::PositionThenSize) => {
+            set_ax_position(element, target) & set_ax_size(element, target)
+        }
+    }
+}
 
-    position_result == 0 && size_result == 0
+pub(crate) unsafe fn set_ax_managed_frame_from_current(
+    element: AXUIElementRef,
+    current: Frame,
+    target: Frame,
+) -> bool {
+    match managed_frame_update_plan(current, target) {
+        ManagedFrameUpdatePlan::None => true,
+        ManagedFrameUpdatePlan::Position => set_ax_position(element, target),
+        ManagedFrameUpdatePlan::Size => set_ax_size(element, target),
+        ManagedFrameUpdatePlan::SizePositionSize => {
+            // Moving a still-full-width window to a split edge is clamped by macOS. Shrink
+            // first, move, then reassert size because some apps disturb it while moving.
+            let first_size = set_ax_size(element, target);
+            let position = set_ax_position(element, target);
+            let final_size = set_ax_size(element, target);
+            first_size && position && final_size
+        }
+        ManagedFrameUpdatePlan::PositionSizePosition => {
+            // The inverse keeps an expanding window inside the screen throughout the update.
+            let first_position = set_ax_position(element, target);
+            let size = set_ax_size(element, target);
+            let final_position = set_ax_position(element, target);
+            first_position && size && final_position
+        }
+    }
+}
+
+pub(crate) unsafe fn set_ax_frame(element: AXUIElementRef, frame: Frame) -> bool {
+    let current = ax_frame(element).unwrap_or(Frame {
+        x: f64::NAN,
+        y: f64::NAN,
+        width: f64::NAN,
+        height: f64::NAN,
+    });
+    set_ax_frame_from_current(element, current, frame)
 }
 
 pub(crate) unsafe fn ax_frame(element: AXUIElementRef) -> Option<Frame> {
@@ -1251,12 +1742,6 @@ pub(crate) unsafe fn ax_bool(element: AXUIElementRef, attribute: &str) -> Option
     let result = CFBooleanGetValue(value as CFBooleanRef) != 0;
     CFRelease(value);
     Some(result)
-}
-
-pub(crate) unsafe fn running_app_bundle_id(pid: pid_t) -> Option<String> {
-    let app: id =
-        msg_send![class!(NSRunningApplication), runningApplicationWithProcessIdentifier: pid];
-    if app == nil { None } else { app_bundle_id(app) }
 }
 
 pub(crate) unsafe fn running_app_name(pid: pid_t) -> Option<String> {
@@ -1379,9 +1864,7 @@ pub(crate) type EventRef = *mut c_void;
 pub(crate) type EventTargetRef = *mut c_void;
 pub(crate) type EventHandlerRef = *mut c_void;
 pub(crate) type EventHotKeyRef = *mut c_void;
-pub(crate) type CGEventTapProxy = *mut c_void;
 pub(crate) type CGEventRef = *mut c_void;
-pub(crate) type CFMachPortRef = *mut c_void;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
@@ -1402,21 +1885,6 @@ pub(crate) const K_EVENT_CLASS_KEYBOARD: u32 = 0x6b657962; // 'keyb'
 pub(crate) const K_EVENT_HOT_KEY_PRESSED: u32 = 5;
 pub(crate) const K_EVENT_PARAM_DIRECT_OBJECT: u32 = 0x2d2d2d2d; // '----'
 pub(crate) const TYPE_EVENT_HOTKEY_ID: u32 = 0x686b6964; // 'hkid'
-pub(crate) const K_CG_EVENT_LEFT_MOUSE_DOWN: u32 = 1;
-pub(crate) const K_CG_EVENT_RIGHT_MOUSE_DOWN: u32 = 3;
-pub(crate) const K_CG_EVENT_MOUSE_MOVED: u32 = 5;
-pub(crate) const K_CG_EVENT_LEFT_MOUSE_DRAGGED: u32 = 6;
-pub(crate) const K_CG_EVENT_RIGHT_MOUSE_DRAGGED: u32 = 7;
-pub(crate) const K_CG_EVENT_KEY_DOWN: u32 = 10;
-pub(crate) const K_CG_EVENT_KEY_UP: u32 = 11;
-pub(crate) const K_CG_EVENT_FLAGS_CHANGED: u32 = 12;
-pub(crate) const K_CG_EVENT_SYSTEM_DEFINED: u32 = 14;
-pub(crate) const K_CG_EVENT_SCROLL_WHEEL: u32 = 22;
-pub(crate) const K_CG_EVENT_OTHER_MOUSE_DOWN: u32 = 25;
-pub(crate) const K_CG_EVENT_OTHER_MOUSE_DRAGGED: u32 = 27;
-pub(crate) const K_CG_EVENT_TAP_DISABLED_BY_TIMEOUT: u32 = 0xffff_fffe;
-pub(crate) const K_CG_EVENT_TAP_DISABLED_BY_USER_INPUT: u32 = 0xffff_ffff;
-pub(crate) const K_CG_EVENT_SOURCE_UNIX_PROCESS_ID: u32 = 41;
 
 #[link(name = "Carbon", kind = "framework")]
 unsafe extern "C" {
@@ -1452,7 +1920,6 @@ unsafe extern "C" {
 unsafe extern "C" {
     pub(crate) static kCFBooleanTrue: CFBooleanRef;
     pub(crate) static kCFRunLoopDefaultMode: CFStringRef;
-    pub(crate) static kCFRunLoopCommonModes: CFStringRef;
 
     pub(crate) fn CFEqual(left: CFTypeRef, right: CFTypeRef) -> u8;
     pub(crate) fn CFRunLoopGetMain() -> CFRunLoopRef;
@@ -1466,38 +1933,15 @@ unsafe extern "C" {
         source: CFRunLoopSourceRef,
         mode: CFStringRef,
     );
-    pub(crate) fn CFMachPortCreateRunLoopSource(
-        allocator: *const c_void,
-        port: CFMachPortRef,
-        order: CFIndex,
-    ) -> CFRunLoopSourceRef;
-    pub(crate) fn CFMachPortInvalidate(port: CFMachPortRef);
-
-    pub(crate) fn CGEventTapCreate(
-        tap: u32,
-        place: u32,
-        options: u32,
-        events_of_interest: u64,
-        callback: unsafe extern "C" fn(CGEventTapProxy, u32, CGEventRef, *mut c_void) -> CGEventRef,
-        user_info: *mut c_void,
-    ) -> CFMachPortRef;
-    pub(crate) fn CGEventTapEnable(tap: CFMachPortRef, enable: u8);
-    pub(crate) fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
-    pub(crate) fn CGPreflightListenEventAccess() -> u8;
-    pub(crate) fn CGRequestListenEventAccess() -> u8;
-    pub(crate) fn CGDisplayHideCursor(display: u32) -> c_int;
-    pub(crate) fn CGDisplayShowCursor(display: u32) -> c_int;
-    pub(crate) fn CGWindowLevelForKey(key: c_int) -> c_int;
+    pub(crate) fn CGEventCreate(source: *const c_void) -> CGEventRef;
+    pub(crate) fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
 
     pub(crate) fn CGWindowListCopyWindowInfo(option: u32, relativeToWindow: u32) -> CFArrayRef;
-    pub(crate) fn CGMainDisplayID() -> u32;
     pub(crate) fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> CFUUIDRef;
     pub(crate) fn CFUUIDCreateString(allocator: *const c_void, uuid: CFUUIDRef) -> CFStringRef;
 
     pub(crate) fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
     pub(crate) fn AXUIElementCreateApplication(pid: pid_t) -> AXUIElementRef;
-    pub(crate) fn AXUIElementCreateSystemWide() -> AXUIElementRef;
-    pub(crate) fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut pid_t) -> AXError;
     pub(crate) fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
         attribute: CFStringRef,
@@ -1556,18 +2000,13 @@ unsafe extern "C" {
 #[link(name = "SkyLight", kind = "framework")]
 unsafe extern "C" {
     pub(crate) fn SLSMainConnectionID() -> c_int;
+    pub(crate) fn SLSDisableUpdate(connection: c_int) -> c_int;
+    pub(crate) fn SLSReenableUpdate(connection: c_int) -> c_int;
     pub(crate) fn SLSManagedDisplayGetCurrentSpace(
         connection: c_int,
         display_uuid: CFStringRef,
     ) -> u64;
     pub(crate) fn SLSCopyManagedDisplaySpaces(connection: c_int) -> CFArrayRef;
-    pub(crate) fn SLSSetWindowTags(
-        connection: c_int,
-        window_id: u32,
-        tags: *mut u32,
-        tag_size: c_int,
-    ) -> c_int;
-    pub(crate) fn SLSSetWindowLevel(connection: c_int, window_id: u32, level: c_int) -> c_int;
     pub(crate) fn SLSOrderWindow(
         connection: c_int,
         window_id: u32,
