@@ -1011,56 +1011,60 @@ impl WindowManager {
             .retain(|observed| running_pids.contains(&observed.key.pid));
     }
 
+    /// Attaches the application-level AX observer (window creation, focus, hide/show)
+    /// for a pid. Returns whether the pid is observed afterwards; a launching app that
+    /// has not registered with the accessibility server yet reports `false` so callers
+    /// can retry shortly.
+    pub(crate) unsafe fn ensure_app_observer(&mut self, pid: pid_t) -> bool {
+        if self.observed_pids.contains(&pid) {
+            return true;
+        }
+
+        let app = AXUIElementCreateApplication(pid);
+        if app.is_null() {
+            return false;
+        }
+
+        let mut attached = false;
+        let mut observer: AXObserverRef = ptr::null();
+        if AXObserverCreate(pid, ax_observer_callback, &mut observer) == 0 && !observer.is_null() {
+            let mut registered = false;
+            for notification in [
+                "AXFocusedWindowChanged",
+                "AXMainWindowChanged",
+                "AXWindowCreated",
+                "AXApplicationHidden",
+                "AXApplicationShown",
+            ] {
+                registered |= AXObserverAddNotification(
+                    observer,
+                    app,
+                    ax_string(notification),
+                    ptr::null_mut(),
+                ) == 0;
+            }
+
+            if registered {
+                let source = AXObserverGetRunLoopSource(observer);
+                if !source.is_null() {
+                    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
+                }
+                self.ax_observers.push((pid, observer));
+                self.observed_pids.insert(pid);
+                attached = true;
+            } else {
+                CFRelease(observer as CFTypeRef);
+            }
+        }
+
+        CFRelease(app as CFTypeRef);
+        attached
+    }
+
     pub(crate) unsafe fn ensure_ax_observers(&mut self) {
         let pids: HashSet<pid_t> = self.windows.iter().map(|window| window.pid).collect();
         for pid in pids {
-            if self.observed_pids.contains(&pid) {
-                continue;
-            }
-
-            let app = AXUIElementCreateApplication(pid);
-            if app.is_null() {
-                continue;
-            }
-            let _ = AXUIElementSetAttributeValue(
-                app,
-                ax_string("AXEnhancedUserInterface"),
-                kCFBooleanTrue as CFTypeRef,
-            );
-
-            let mut observer: AXObserverRef = ptr::null();
-            if AXObserverCreate(pid, ax_observer_callback, &mut observer) == 0
-                && !observer.is_null()
-            {
-                let mut registered = false;
-                for notification in [
-                    "AXFocusedWindowChanged",
-                    "AXMainWindowChanged",
-                    "AXWindowCreated",
-                    "AXApplicationHidden",
-                    "AXApplicationShown",
-                ] {
-                    registered |= AXObserverAddNotification(
-                        observer,
-                        app,
-                        ax_string(notification),
-                        ptr::null_mut(),
-                    ) == 0;
-                }
-
-                if registered {
-                    let source = AXObserverGetRunLoopSource(observer);
-                    if !source.is_null() {
-                        CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopDefaultMode);
-                    }
-                    self.ax_observers.push((pid, observer));
-                    self.observed_pids.insert(pid);
-                } else {
-                    CFRelease(observer as CFTypeRef);
-                }
-            }
-
-            CFRelease(app as CFTypeRef);
+            self.ensure_app_observer(pid);
         }
 
         for window in &self.windows {
@@ -1441,7 +1445,7 @@ impl WindowManager {
             self.raise_split_tree_windows(root);
         }
         if verification_needed {
-            crate::events::schedule_frame_verification_next_run_loop();
+            self.schedule_frame_verification();
         }
     }
 
@@ -1722,7 +1726,7 @@ impl WindowManager {
         drop(window_server_update);
         let verification_needed = verification_needed && self.observe_frame_transitions();
         if verification_needed {
-            crate::events::schedule_frame_verification_next_run_loop();
+            self.schedule_frame_verification();
         }
 
         self.persist_state();
@@ -1869,7 +1873,7 @@ impl WindowManager {
                 {
                     transition.attempts = 0;
                 }
-                crate::events::schedule_frame_verification_next_run_loop();
+                self.schedule_frame_verification();
             }
             return true;
         }
@@ -1939,7 +1943,13 @@ impl WindowManager {
         drop(window_server_update);
         let verification_needed = verification_needed && self.observe_frame_transitions();
         if verification_needed {
-            crate::events::schedule_frame_verification_next_run_loop();
+            self.schedule_frame_verification();
+        }
+    }
+
+    unsafe fn schedule_frame_verification(&self) {
+        if let Some(delay) = next_frame_verification_delay(&self.frame_transitions) {
+            crate::events::schedule_frame_verification_after(delay);
         }
     }
 
@@ -2527,7 +2537,13 @@ unsafe fn apply_managed_frame(
     window_server_update: &mut Option<WindowServerUpdateGuard>,
     restart_stalled_transition: bool,
 ) -> bool {
-    const MAX_ATTEMPTS: u8 = 4;
+    // Newly created windows routinely ignore geometry writes while their opening
+    // animation runs, so a short fixed burst of retries silently gave up long before
+    // such apps were ready to comply. The budget is spent on an exponential backoff
+    // (see frame_transition_retry_delay): immediate follow-ups for responsive apps,
+    // then sparser attempts spanning a few seconds, without endlessly fighting apps
+    // that refuse the target frame outright.
+    const MAX_ATTEMPTS: u8 = 10;
 
     let key = window.key();
     if !frame_needs_update(window.frame, target) {
@@ -2595,6 +2611,24 @@ fn frame_shrink_stalled(current: Frame, target: Frame, observed: Frame) -> bool 
 
 fn frame_transition_reached_target(observed: Frame, transition: FrameTransition) -> bool {
     !frame_needs_update(observed, transition.target)
+}
+
+const FRAME_VERIFICATION_BASE_INTERVAL: f64 = 1.0 / 120.0;
+const FRAME_VERIFICATION_MAX_INTERVAL: f64 = 1.0;
+
+fn frame_transition_retry_delay(attempts: u8) -> f64 {
+    let exponent = i32::from(attempts.saturating_sub(1).min(10));
+    (FRAME_VERIFICATION_BASE_INTERVAL * f64::powi(2.0, exponent))
+        .min(FRAME_VERIFICATION_MAX_INTERVAL)
+}
+
+fn next_frame_verification_delay(
+    transitions: &HashMap<WindowKey, FrameTransition>,
+) -> Option<f64> {
+    transitions
+        .values()
+        .map(|transition| frame_transition_retry_delay(transition.attempts))
+        .min_by(f64::total_cmp)
 }
 
 fn should_restore_space_focus(signature_changed: bool, space_change_pending: bool) -> bool {
@@ -2860,6 +2894,48 @@ mod manager_state_tests {
         assert_eq!(
             next_frame_transition_attempt(Some(stalled), target, 4, true),
             Some(1)
+        );
+    }
+
+    #[test]
+    fn frame_enforcement_retries_back_off_and_span_slow_app_launches() {
+        // Early retries stay immediate so responsive apps settle within a frame or two.
+        assert_eq!(
+            frame_transition_retry_delay(0),
+            FRAME_VERIFICATION_BASE_INTERVAL
+        );
+        assert_eq!(
+            frame_transition_retry_delay(1),
+            FRAME_VERIFICATION_BASE_INTERVAL
+        );
+        assert_eq!(
+            frame_transition_retry_delay(2),
+            FRAME_VERIFICATION_BASE_INTERVAL * 2.0
+        );
+        // Later retries are sparse and capped so a refusing app is never fought at 120Hz.
+        assert_eq!(
+            frame_transition_retry_delay(u8::MAX),
+            FRAME_VERIFICATION_MAX_INTERVAL
+        );
+        // The full retry budget covers apps that only accept frames a couple of
+        // seconds after their first window appears.
+        let total: f64 = (1..=10).map(frame_transition_retry_delay).sum();
+        assert!(total > 2.0, "retry budget spans {total:.2}s");
+
+        // The shared verification timer follows the transition that needs attention soonest.
+        let target = Frame {
+            x: 0.0,
+            y: 44.0,
+            width: 1440.0,
+            height: 856.0,
+        };
+        let mut transitions = HashMap::new();
+        assert_eq!(next_frame_verification_delay(&transitions), None);
+        transitions.insert(key(1), FrameTransition { target, attempts: 9 });
+        transitions.insert(key(2), FrameTransition { target, attempts: 1 });
+        assert_eq!(
+            next_frame_verification_delay(&transitions),
+            Some(FRAME_VERIFICATION_BASE_INTERVAL)
         );
     }
 

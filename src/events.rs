@@ -9,7 +9,7 @@ use cocoa::base::{NO, YES, id, nil};
 use cocoa::foundation::NSString;
 use core_foundation::base::{CFRelease, CFRetain, CFTypeRef};
 use core_foundation::string::CFStringRef;
-use libc::{c_long, c_void};
+use libc::{c_long, c_void, pid_t};
 use objc::declare::ClassDecl;
 use objc::runtime::{Object, Sel};
 use objc::{class, msg_send, sel, sel_impl};
@@ -47,7 +47,6 @@ pub(crate) const HOTKEY_SPLIT_HORIZONTAL: u32 = 9;
 pub(crate) const HOTKEY_SPLIT_TOGGLE: u32 = 10;
 pub(crate) const HOTKEY_SPLIT_OFF: u32 = 11;
 const SPACE_CHANGE_EVENT_SETTLE_DELAY: f64 = 0.016;
-const AUTOMATED_FRAME_VERIFICATION_INTERVAL: f64 = 1.0 / 120.0;
 const SPLIT_RESIZE_POLL_INTERVAL: f64 = 1.0 / 240.0;
 const EXTERNAL_DRAG_RELEASE_POLL_INTERVAL: f64 = 1.0 / 120.0;
 const EXTERNAL_DRAG_SETTLEMENT_POLL_INTERVAL: f64 = 1.0 / 60.0;
@@ -57,6 +56,10 @@ const SCREEN_TOPOLOGY_POLL_ATTEMPTS: u8 = 60;
 const SCREEN_TOPOLOGY_STABLE_SAMPLES: u8 = 2;
 const SPACE_CHANGE_EVENT_RECHECK_ATTEMPTS: u8 = 27;
 const SPACE_CHANGE_FALLBACK_DELAYS: [f64; 2] = [0.2, 0.45];
+// A launching app may not have registered with the accessibility server yet when the
+// workspace launch notification arrives; retry attaching its AXWindowCreated observer
+// until the app is reachable so its first window is tiled the moment it appears.
+const APP_OBSERVER_ATTACH_DELAYS: [f64; 5] = [0.1, 0.25, 0.5, 1.0, 2.0];
 thread_local! {
     pub(crate) static MANAGER: RefCell<Option<WindowManager>> = const { RefCell::new(None) };
     static SPACE_CHANGE_RECHECK_GENERATION: Cell<Option<u64>> = const { Cell::new(None) };
@@ -874,21 +877,38 @@ pub(crate) unsafe fn schedule_refresh_next_run_loop() {
     ];
 }
 
-pub(crate) unsafe fn schedule_frame_verification_next_run_loop() {
+pub(crate) unsafe fn schedule_frame_verification_after(delay: f64) {
+    // Coalesce on the earliest requested deadline: a pending far-out backoff retry must
+    // not swallow the immediate verification a fresh enforcement pass just asked for.
     thread_local! {
-        static FRAME_VERIFICATION_PENDING: Cell<bool> = const { Cell::new(false) };
+        static NEXT_VERIFICATION_DEADLINE: Cell<f64> = const { Cell::new(f64::INFINITY) };
     }
-    if FRAME_VERIFICATION_PENDING.with(|pending| pending.replace(true)) {
+    let delay = delay.max(0.0);
+    let now: f64 = msg_send![class!(NSDate), timeIntervalSinceReferenceDate];
+    let deadline = now + delay;
+    let scheduled = NEXT_VERIFICATION_DEADLINE.with(|next| {
+        if deadline < next.get() {
+            next.set(deadline);
+            true
+        } else {
+            false
+        }
+    });
+    if !scheduled {
         return;
     }
-    let block = ConcreteBlock::new(|_: id| {
-        FRAME_VERIFICATION_PENDING.with(|pending| pending.set(false));
+    let block = ConcreteBlock::new(move |_: id| {
+        NEXT_VERIFICATION_DEADLINE.with(|next| {
+            if next.get() == deadline {
+                next.set(f64::INFINITY);
+            }
+        });
         with_manager(|manager| unsafe { manager.verify_frame_transitions() });
     })
     .copy();
     let _: id = msg_send![
         class!(NSTimer),
-        scheduledTimerWithTimeInterval: AUTOMATED_FRAME_VERIFICATION_INTERVAL
+        scheduledTimerWithTimeInterval: delay
         repeats: NO
         block: &*block
     ];
@@ -906,6 +926,51 @@ unsafe fn schedule_launch_recheck(previous_window_count: usize) {
     let _: id = msg_send![
         class!(NSTimer),
         scheduledTimerWithTimeInterval: 0.05_f64
+        repeats: NO
+        block: &*block
+    ];
+}
+
+unsafe fn launched_manageable_application_pid(notification: id) -> Option<pid_t> {
+    if notification == nil {
+        return None;
+    }
+    let user_info: id = msg_send![notification, userInfo];
+    if user_info == nil {
+        return None;
+    }
+    let key = NSString::alloc(nil).init_str("NSWorkspaceApplicationKey");
+    let app: id = msg_send![user_info, objectForKey: key];
+    let _: () = msg_send![key, release];
+    if app == nil {
+        return None;
+    }
+    let bundle_id = app_bundle_id(app);
+    if is_never_managed_application(bundle_id.as_deref()) {
+        return None;
+    }
+    Some(msg_send![app, processIdentifier])
+}
+
+unsafe fn schedule_app_observer_attach(pid: pid_t, attempt: usize) {
+    let Some(&delay) = APP_OBSERVER_ATTACH_DELAYS.get(attempt) else {
+        return;
+    };
+    let block = ConcreteBlock::new(move |_: id| unsafe {
+        let mut attached = false;
+        with_manager(|manager| attached = manager.ensure_app_observer(pid));
+        if attached {
+            // The first window may have appeared before the observer attached; reconcile
+            // now instead of waiting for its AXWindowCreated notification that never comes.
+            schedule_refresh_next_run_loop();
+        } else {
+            schedule_app_observer_attach(pid, attempt + 1);
+        }
+    })
+    .copy();
+    let _: id = msg_send![
+        class!(NSTimer),
+        scheduledTimerWithTimeInterval: delay
         repeats: NO
         block: &*block
     ];
@@ -935,11 +1000,23 @@ pub(crate) unsafe fn install_refresh_monitors() {
     }
 
     let launch_name = NSString::alloc(nil).init_str("NSWorkspaceDidLaunchApplicationNotification");
-    let launch_block = ConcreteBlock::new(|_: id| unsafe {
+    let launch_block = ConcreteBlock::new(|notification: id| unsafe {
+        let pid = launched_manageable_application_pid(notification);
         let mut previous_window_count = 0;
-        with_manager(|manager| previous_window_count = manager.windows.len());
+        let mut observer_attached = false;
+        with_manager(|manager| {
+            previous_window_count = manager.windows.len();
+            if let Some(pid) = pid {
+                observer_attached = manager.ensure_app_observer(pid);
+            }
+        });
         schedule_refresh_next_run_loop();
         schedule_launch_recheck(previous_window_count);
+        if let Some(pid) = pid
+            && !observer_attached
+        {
+            schedule_app_observer_attach(pid, 0);
+        }
     })
     .copy();
     let _: id = msg_send![

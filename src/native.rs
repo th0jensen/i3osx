@@ -1601,6 +1601,56 @@ unsafe fn set_ax_size(element: AXUIElementRef, target: Frame) -> bool {
     succeeded
 }
 
+// While an application's `AXEnhancedUserInterface` attribute is enabled (by assistive
+// software such as VoiceOver, or by our own Electron/CEF window-discovery fallback),
+// AppKit animates and defers AX-initiated moves and resizes. That turns layout
+// enforcement into a seconds-long animation that often settles on the wrong frame.
+// Suppressing the attribute for the duration of an automated geometry write makes the
+// write apply immediately; the prior value is restored on drop so assistive features
+// keep working.
+struct EnhancedUserInterfaceSuppression {
+    app: AXUIElementRef,
+}
+
+impl EnhancedUserInterfaceSuppression {
+    unsafe fn for_window(element: AXUIElementRef) -> Self {
+        let mut pid: pid_t = 0;
+        if AXUIElementGetPid(element, &mut pid) != 0 || pid <= 0 {
+            return Self { app: ptr::null() };
+        }
+        let app = AXUIElementCreateApplication(pid);
+        if app.is_null() {
+            return Self { app: ptr::null() };
+        }
+        if ax_bool(app, "AXEnhancedUserInterface") != Some(true) {
+            CFRelease(app as CFTypeRef);
+            return Self { app: ptr::null() };
+        }
+        let _ = AXUIElementSetAttributeValue(
+            app,
+            ax_string("AXEnhancedUserInterface"),
+            kCFBooleanFalse as CFTypeRef,
+        );
+        Self { app }
+    }
+}
+
+impl Drop for EnhancedUserInterfaceSuppression {
+    fn drop(&mut self) {
+        if self.app.is_null() {
+            return;
+        }
+        unsafe {
+            let _ = AXUIElementSetAttributeValue(
+                self.app,
+                ax_string("AXEnhancedUserInterface"),
+                kCFBooleanTrue as CFTypeRef,
+            );
+            CFRelease(self.app as CFTypeRef);
+        }
+    }
+}
+
 pub(crate) unsafe fn set_ax_frame_from_current(
     element: AXUIElementRef,
     current: Frame,
@@ -1608,6 +1658,10 @@ pub(crate) unsafe fn set_ax_frame_from_current(
 ) -> bool {
     let update_position = position_needs_update(current, target);
     let update_size = size_needs_update(current, target);
+    if !update_position && !update_size {
+        return true;
+    }
+    let _enhanced_ui = EnhancedUserInterfaceSuppression::for_window(element);
     match (
         update_position,
         update_size,
@@ -1630,7 +1684,12 @@ pub(crate) unsafe fn set_ax_managed_frame_from_current(
     current: Frame,
     target: Frame,
 ) -> bool {
-    match managed_frame_update_plan(current, target) {
+    let plan = managed_frame_update_plan(current, target);
+    if plan == ManagedFrameUpdatePlan::None {
+        return true;
+    }
+    let _enhanced_ui = EnhancedUserInterfaceSuppression::for_window(element);
+    match plan {
         ManagedFrameUpdatePlan::None => true,
         ManagedFrameUpdatePlan::Position => set_ax_position(element, target),
         ManagedFrameUpdatePlan::Size => set_ax_size(element, target),
@@ -1919,6 +1978,7 @@ unsafe extern "C" {
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
     pub(crate) static kCFBooleanTrue: CFBooleanRef;
+    pub(crate) static kCFBooleanFalse: CFBooleanRef;
     pub(crate) static kCFRunLoopDefaultMode: CFStringRef;
 
     pub(crate) fn CFEqual(left: CFTypeRef, right: CFTypeRef) -> u8;
@@ -1942,6 +2002,7 @@ unsafe extern "C" {
 
     pub(crate) fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
     pub(crate) fn AXUIElementCreateApplication(pid: pid_t) -> AXUIElementRef;
+    pub(crate) fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut pid_t) -> AXError;
     pub(crate) fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
         attribute: CFStringRef,
