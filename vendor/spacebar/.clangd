@@ -1,2 +1,142 @@
+CompileFlags:
+  Compiler: clang
+  Add:
+    # spacebar is built as a single unity translation unit (src/manifest.m
+    # #includes every .c/.h/.m file in order). Individual files have no
+    # #includes of their own for the system frameworks or local headers they
+    # depend on - they rely on manifest.m having pulled those in already.
+    # Without this, clangd has almost no declarations to work with and hits
+    # clang's default error limit almost instantly, which is what produces
+    # the unhelpful "too many errors emitted" message instead of real
+    # diagnostics. Re-supplying the same prelude manifest.m uses lets clangd
+    # parse each file with the context it actually has in the real build.
+    - -x
+    - objective-c
+    - -std=c99
+    - -Wall
+    - -Wno-deprecated-declarations
+    - -DDEBUG
+    - -ferror-limit=0
+
+    # clangd resolves relative -include paths against the directory of the
+    # file it's compiling, which differs depending on whether that file
+    # lives in src/ or src/misc/. Adding both directories (plus src/misc as
+    # seen from src/) as search paths lets every -include below use a bare
+    # filename that resolves correctly from either location.
+    - -I.
+    - -Imisc
+    - -I..
+
+    # C standard library headers manifest.m includes before anything else
+    - -include
+    - stdio.h
+    - -include
+    - stdlib.h
+    - -include
+    - stdint.h
+    - -include
+    - string.h
+    - -include
+    - dirent.h
+    - -include
+    - stdbool.h
+    - -include
+    - assert.h
+    - -include
+    - fcntl.h
+    - -include
+    - regex.h
+    - -include
+    - execinfo.h
+    - -include
+    - signal.h
+    - -include
+    - unistd.h
+    - -include
+    - sys/wait.h
+    - -include
+    - sys/stat.h
+    - -include
+    - semaphore.h
+    - -include
+    - pthread.h
+
+    # macOS frameworks manifest.m includes
+    - -include
+    - ScriptingBridge/ScriptingBridge.h
+    - -include
+    - Carbon/Carbon.h
+    - -include
+    - Cocoa/Cocoa.h
+    - -include
+    - IOKit/ps/IOPowerSources.h
+    - -include
+    - IOKit/ps/IOPSKeys.h
+    - -include
+    - Foundation/Foundation.h
+
+    # local helpers, in the same order manifest.m includes them.
+    # timing.h, notify.h and dnd.c are handled in the fragment below instead
+    # - they have no include guards (manifest.m only ever includes them
+    # once), so forcing them here too would make manifest.m itself see them
+    # twice and report bogus redefinition errors.
+    - -include
+    - macros.h
+    - -include
+    - log.h
+    - -include
+    - helpers.h
+    - -include
+    - memory_pool.h
+    - -include
+    - sbuffer.h
+    - -include
+    - hashtable.h
+    - -include
+    - socket.h
+
+    # local module headers, in the same order manifest.m includes them
+    - -include
+    - event_loop.h
+    - -include
+    - event.h
+    - -include
+    - workspace.h
+    - -include
+    - message.h
+    - -include
+    - display.h
+    - -include
+    - process_manager.h
+    - -include
+    - application.h
+    - -include
+    - display_manager.h
+    - -include
+    - application_manager.h
+    - -include
+    - bar.h
+    - -include
+    - bar_manager.h
+    - -include
+    - status.h
+
 Diagnostics:
-  Suppress: '*'
+  UnusedIncludes: None
+  MissingIncludes: None
+
+---
+# manifest.m already includes timing.h, notify.h and dnd.c for real (and, as
+# the actual unity build's entry point, has all the context it needs on its
+# own) - keep clangd from also forcing them in via -include there, which
+# would double them up and report bogus redefinition errors.
+If:
+  PathExclude: [.*manifest\.m$]
+CompileFlags:
+  Add:
+    - -include
+    - timing.h
+    - -include
+    - notify.h
+    - -include
+    - dnd.c

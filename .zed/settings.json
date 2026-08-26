@@ -1,0 +1,121 @@
+{
+  // vendor/spacebar is a C/Objective-C unity build: src/manifest.m #includes
+  // every other .c/.h/.m file in order, so individual files have no
+  // #includes of their own for the system frameworks or local headers they
+  // depend on. Without extra context, clangd has almost nothing to resolve
+  // and hits clang's default error limit almost immediately, which is what
+  // produces "too many errors emitted" instead of real diagnostics.
+  //
+  // The primary fix lives in vendor/spacebar/.clangd (clangd's own
+  // per-project config, picked up automatically). These --extra-arg flags
+  // mirror it as a second, editor-level guarantee. -I. -Imisc -I.. exist so
+  // the same -include paths resolve correctly whether clangd is compiling a
+  // file in src/ or in src/misc/ (its working directory differs between the
+  // two). timing.h/notify.h/dnd.c are intentionally left out here - they
+  // have no include guards, and manifest.m already includes them for real,
+  // so forcing them globally would make manifest.m itself report bogus
+  // redefinition errors (vendor/spacebar/.clangd supplies them only for
+  // files other than manifest.m).
+  "lsp": {
+    "clangd": {
+      "binary": {
+        "arguments": [
+          "--background-index",
+          "--header-insertion=never",
+          "--extra-arg=-x",
+          "--extra-arg=objective-c",
+          "--extra-arg=-std=c99",
+          "--extra-arg=-Wall",
+          "--extra-arg=-Wno-deprecated-declarations",
+          "--extra-arg=-DDEBUG",
+          "--extra-arg=-ferror-limit=0",
+          "--extra-arg=-I.",
+          "--extra-arg=-Imisc",
+          "--extra-arg=-I..",
+          "--extra-arg=-include",
+          "--extra-arg=stdio.h",
+          "--extra-arg=-include",
+          "--extra-arg=stdlib.h",
+          "--extra-arg=-include",
+          "--extra-arg=stdint.h",
+          "--extra-arg=-include",
+          "--extra-arg=string.h",
+          "--extra-arg=-include",
+          "--extra-arg=dirent.h",
+          "--extra-arg=-include",
+          "--extra-arg=stdbool.h",
+          "--extra-arg=-include",
+          "--extra-arg=assert.h",
+          "--extra-arg=-include",
+          "--extra-arg=fcntl.h",
+          "--extra-arg=-include",
+          "--extra-arg=regex.h",
+          "--extra-arg=-include",
+          "--extra-arg=execinfo.h",
+          "--extra-arg=-include",
+          "--extra-arg=signal.h",
+          "--extra-arg=-include",
+          "--extra-arg=unistd.h",
+          "--extra-arg=-include",
+          "--extra-arg=sys/wait.h",
+          "--extra-arg=-include",
+          "--extra-arg=sys/stat.h",
+          "--extra-arg=-include",
+          "--extra-arg=semaphore.h",
+          "--extra-arg=-include",
+          "--extra-arg=pthread.h",
+          "--extra-arg=-include",
+          "--extra-arg=ScriptingBridge/ScriptingBridge.h",
+          "--extra-arg=-include",
+          "--extra-arg=Carbon/Carbon.h",
+          "--extra-arg=-include",
+          "--extra-arg=Cocoa/Cocoa.h",
+          "--extra-arg=-include",
+          "--extra-arg=IOKit/ps/IOPowerSources.h",
+          "--extra-arg=-include",
+          "--extra-arg=IOKit/ps/IOPSKeys.h",
+          "--extra-arg=-include",
+          "--extra-arg=Foundation/Foundation.h",
+          "--extra-arg=-include",
+          "--extra-arg=macros.h",
+          "--extra-arg=-include",
+          "--extra-arg=log.h",
+          "--extra-arg=-include",
+          "--extra-arg=helpers.h",
+          "--extra-arg=-include",
+          "--extra-arg=memory_pool.h",
+          "--extra-arg=-include",
+          "--extra-arg=sbuffer.h",
+          "--extra-arg=-include",
+          "--extra-arg=hashtable.h",
+          "--extra-arg=-include",
+          "--extra-arg=socket.h",
+          "--extra-arg=-include",
+          "--extra-arg=event_loop.h",
+          "--extra-arg=-include",
+          "--extra-arg=event.h",
+          "--extra-arg=-include",
+          "--extra-arg=workspace.h",
+          "--extra-arg=-include",
+          "--extra-arg=message.h",
+          "--extra-arg=-include",
+          "--extra-arg=display.h",
+          "--extra-arg=-include",
+          "--extra-arg=process_manager.h",
+          "--extra-arg=-include",
+          "--extra-arg=application.h",
+          "--extra-arg=-include",
+          "--extra-arg=display_manager.h",
+          "--extra-arg=-include",
+          "--extra-arg=application_manager.h",
+          "--extra-arg=-include",
+          "--extra-arg=bar.h",
+          "--extra-arg=-include",
+          "--extra-arg=bar_manager.h",
+          "--extra-arg=-include",
+          "--extra-arg=status.h"
+        ]
+      }
+    }
+  }
+}
