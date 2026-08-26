@@ -38,44 +38,45 @@ cargo run
 ## Install as a LaunchAgent
 
 ```sh
-make install
+just install
 ```
 
-This builds `target/release/i3osx`, stops the existing LaunchAgent, installs the binary to `~/Library/Application Support/i3osx/i3osx`, signs that stable installed path, writes `~/Library/LaunchAgents/com.th0jensen.i3osx.plist`, and starts it with `launchctl`.
+This builds `target/release/i3osx`, waits for the existing LaunchAgent and processes to stop, stages and verifies the new executable, atomically replaces `~/Library/Application Support/i3osx/i3osx`, signs that stable installed path, rewrites `~/Library/LaunchAgents/com.th0jensen.i3osx.plist`, and starts it with `launchctl`. Installation fails if the old process remains alive or the relaunched PID is not executing the installed path. Project build artifacts are never cleaned, and `config.toml` plus `state.json` are preserved.
 
 The LaunchAgent intentionally does **not** use `KeepAlive`: if Accessibility permission is missing, i3osx prompts once and exits instead of respawning in a permission-prompt loop.
 
-By default the Makefile uses ad-hoc signing. For the most stable TCC identity across rebuilds, sign with a persistent local or Developer ID code-signing identity:
+The `justfile` uses the configured signing identity by default. Override it through the environment when needed:
 
 ```sh
-make install SIGN_IDENTITY="Your Code Signing Identity"
+SIGN_IDENTITY="Your Code Signing Identity" just install
 ```
 
 Stopping before replacing the binary and signing the installed executable keeps macOS Accessibility/TCC identity much more stable across upgrades than running from `target/debug`/`target/release` directly.
 
-Useful Make targets:
+Useful recipes:
 
 ```sh
-make restart
-make stop
-make status
-make logs
-make reset-accessibility
-make uninstall
+just check
+just restart
+just stop
+just status
+just logs
+just reset-accessibility
+just uninstall
 ```
 
 ## Window diagnostics
 
-For windows that refuse to move or join a split, choose `i3` → `Dump Window Diagnostics` in the menu bar, then run `make logs`. The dump reports every currently managed window's PID, bundle ID, CGWindowID, AX identifier, title, frame, AX role/subrole, zero-based tab group/index, split membership, floating state, and focused state.
+For windows that refuse to move or join a split, choose `i3` → `Dump Window Diagnostics` in the menu bar, then run `just logs`. The dump reports every currently managed window's PID, bundle ID, CGWindowID, AX identifier, title, frame, AX role/subrole, zero-based tab group/index, split membership, floating state, and focused state.
 
 If macOS gets stuck repeatedly asking for Accessibility permission after an unsigned upgrade, reset Accessibility and reinstall:
 
 ```sh
-make reset-accessibility
-make install
+just reset-accessibility
+just install
 ```
 
-Grant Accessibility to the installed `i3osx` entry once. Future upgrades should use `make install` so the same installed path and signing identity are reused.
+Grant Accessibility to the installed `i3osx` entry once. Future upgrades should use `just install` so the same installed path and signing identity are reused.
 
 ## Config
 
@@ -90,8 +91,6 @@ Example rule format:
 ```toml
 [general]
 ghostty_toggle_script = "/Users/thomas/scripts/toggle-ghostty.sh"
-screensaver_timeout = 300
-screensaver_command = "cmatrix"
 
 [[rules]]
 action = "ignore"
@@ -108,45 +107,6 @@ bundle_id = "dev.zed.Zed"
 
 Managed-window bottom padding is read from Spacebar's `position` and `height` commands in `~/.config/spacebar/spacebarrc`; no padding is reserved when Spacebar is positioned at the top. The embedded build also supports `cpu_temperature`, `network`, `disk`, and `load` boolean config commands; `power` controls the battery segment. The disk segment reports available space on the internal startup volume. Rule actions are `manage`, `ignore`, or `floating`. Last matching rule wins, so append overrides after the defaults.
 
-### Independent screensaver
-
-The optional screensaver is implemented entirely by i3osx and does not invoke or configure the native macOS screensaver or lock screen. Both settings live under `[general]`:
-
-```toml
-[general]
-screensaver_timeout = 300
-screensaver_command = "cmatrix"
-```
-
-`screensaver_timeout` is an integer number of inactive seconds. A timeout of `0` or an empty `screensaver_command` disables the feature. The command is passed as one script to `/bin/sh -lc`, so arguments, pipelines, redirections, executable paths, and scripts work:
-
-```toml
-screensaver_timeout = 600
-screensaver_command = "/Users/thomas/bin/my-screensaver --quiet | sed 's/foo/bar/'"
-```
-
-The command runs once in a dedicated `/Applications/Ghostty.app` instance on the actual CoreGraphics primary display. That instance is launched as a normal borderless window with a unique forced title and environment session ID—never as native or non-native fullscreen—so activation does not create or animate to another Space. i3osx resizes it to the full physical display through Accessibility and gives only that exact window a sticky screensaver-level SkyLight tag. Other Ghostty processes and windows are not terminated or controlled.
-
-Every secondary display is covered by an i3osx-owned opaque black panel at screensaver level. These panels join all Spaces, accept clicks so underlying applications are not exposed, and are keyed by display ID. Display connections, disconnections, resolution changes, and primary-display changes are reconciled while active; the command process is retained and moved when the primary display changes.
-
-Before activation, genuine keyboard and mouse events reset the monotonic inactivity timer. While active, mouse movement and clicks continue without dismissal. The cursor hides immediately when the screensaver activates, reappears on movement, and hides again after two seconds without further movement. The first keyboard event dismisses the whole session and is consumed before Ghostty receives it. Natural command exit, Ghostty launch failure, unexpected window loss, app shutdown, and display-cover failure all use the same cleanup path.
-
-Ghostty is required at `/Applications/Ghostty.app`. The installed i3osx binary requires both Accessibility and Input Monitoring permission. If the keyboard event tap cannot be created, the custom screensaver remains disabled rather than activating without reliable first-key suppression.
-
-This user-space implementation can cover ordinary windows, i3osx chrome, normal Spaces, and native fullscreen Spaces, but macOS may still place security prompts, the login/lock window, emergency system UI, or other protected system-owned surfaces above third-party screensaver-level windows.
-
-#### Manual screensaver QA
-
-- Set `screensaver_timeout = 5` and `screensaver_command = "cmatrix"`; reload config and verify one command appears only on the primary display.
-- Verify keyboard and mouse input reset the timer before activation.
-- Verify a command with arguments and a pipeline launches through `/bin/sh -lc`.
-- Press one key while active; verify dismissal, that the key does not reach the command, cursor restoration, and practical restoration of the previous app.
-- Verify the cursor hides immediately on activation; move it on primary and secondary displays and verify it reappears without dismissal, then hides again after two seconds. Verify clicks do not dismiss or expose an underlying application.
-- Use a naturally terminating command such as `screensaver_command = "sleep 2"`; verify complete cleanup and a fresh timeout.
-- Temporarily move `/Applications/Ghostty.app` or use a machine without Ghostty; verify activation aborts without a hidden cursor or black orphan panels.
-- Keep multiple ordinary Ghostty windows open; verify only the uniquely titled screensaver instance is terminated.
-- Connect/disconnect displays, change the primary display, switch Spaces, and enter an application fullscreen Space while active.
-- Generate keyboard input at the timeout boundary and repeat activation/dismissal cycles rapidly; verify no duplicate Ghostty instances or immediate reactivation.
 
 ## Required permission
 
