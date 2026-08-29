@@ -141,6 +141,13 @@ pub(crate) unsafe extern "C" fn ax_observer_callback(
         }
         let mut refresh_needed = true;
         let manager_reached = with_manager(|manager| {
+            if focus_notification {
+                // AX focus events identify the application, so query only its focused
+                // window and repaint from cached state now. Full discovery still runs on
+                // the next loop to reconcile Spaces and transient window changes, but it
+                // is no longer on the visual feedback path.
+                manager.handle_focus_changed(element);
+            }
             if title_notification && manager.handle_title_changed(element) {
                 refresh_needed = false;
                 return;

@@ -716,6 +716,38 @@ impl WindowManager {
         true
     }
 
+    pub(crate) unsafe fn handle_focus_changed(&mut self, application: AXUIElementRef) -> bool {
+        let mut value: CFTypeRef = ptr::null();
+        if AXUIElementCopyAttributeValue(application, ax_string("AXFocusedWindow"), &mut value) != 0
+            || value.is_null()
+        {
+            return false;
+        }
+
+        let focused_element = value as AXUIElementRef;
+        let focused = self
+            .windows
+            .iter()
+            .find(|window| ax_elements_equal(window.element, focused_element))
+            .cloned();
+        CFRelease(value);
+
+        let Some(focused) = focused else {
+            return false;
+        };
+        let changed = !self.focused_is_authoritative
+            || self
+                .focused
+                .as_ref()
+                .is_none_or(|current| !current.same_ax_window(&focused));
+        self.focused = Some(focused);
+        self.focused_is_authoritative = true;
+        if changed {
+            self.redraw_overlays_from_cache();
+        }
+        true
+    }
+
     pub(crate) unsafe fn handle_window_destroyed(&mut self, element: AXUIElementRef) {
         let observed_index = self
             .observed_windows
@@ -1993,6 +2025,23 @@ impl WindowManager {
         self.update_overlays(&screens, &groups);
     }
 
+    unsafe fn redraw_overlays_from_cache(&self) {
+        if overlay_refresh_action(
+            self.paused,
+            self.space_overlay_suppressed,
+            self.fullscreen_overlay_suppressed,
+            false,
+        ) != OverlayRefreshAction::Update
+        {
+            return;
+        }
+
+        // Focus changes do not alter display geometry. Avoid screen enumeration and
+        // cross-process window discovery on this latency-sensitive repaint path.
+        let groups = build_screen_groups(&self.known_screens, &self.windows);
+        self.update_overlays(&self.known_screens, &groups);
+    }
+
     pub(crate) unsafe fn update_overlays(&self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {
         for (screen_index, screen) in screens.iter().enumerate() {
             let Some(space_id) = current_space_id(screen.display_id) else {
@@ -2622,9 +2671,7 @@ fn frame_transition_retry_delay(attempts: u8) -> f64 {
         .min(FRAME_VERIFICATION_MAX_INTERVAL)
 }
 
-fn next_frame_verification_delay(
-    transitions: &HashMap<WindowKey, FrameTransition>,
-) -> Option<f64> {
+fn next_frame_verification_delay(transitions: &HashMap<WindowKey, FrameTransition>) -> Option<f64> {
     transitions
         .values()
         .map(|transition| frame_transition_retry_delay(transition.attempts))
@@ -2931,8 +2978,20 @@ mod manager_state_tests {
         };
         let mut transitions = HashMap::new();
         assert_eq!(next_frame_verification_delay(&transitions), None);
-        transitions.insert(key(1), FrameTransition { target, attempts: 9 });
-        transitions.insert(key(2), FrameTransition { target, attempts: 1 });
+        transitions.insert(
+            key(1),
+            FrameTransition {
+                target,
+                attempts: 9,
+            },
+        );
+        transitions.insert(
+            key(2),
+            FrameTransition {
+                target,
+                attempts: 1,
+            },
+        );
         assert_eq!(
             next_frame_verification_delay(&transitions),
             Some(FRAME_VERIFICATION_BASE_INTERVAL)

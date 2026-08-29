@@ -21,6 +21,15 @@ use native::{request_accessibility_trust, show_accessibility_alert};
 
 fn main() {
     unsafe {
+        // i3osx is an event-driven UI service: its main thread does little work while idle,
+        // but focus and layout events must preempt CPU-bound background work. Without an
+        // explicit QoS, macOS can starve tab feedback for seconds on a saturated machine.
+        let qos_result =
+            libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0);
+        if qos_result != 0 {
+            eprintln!("i3osx: could not set main-thread user-interactive QoS ({qos_result})");
+        }
+
         let _pool = NSAutoreleasePool::new(nil);
         let app = NSApplication::sharedApplication(nil);
         app.setActivationPolicy_(NSApplicationActivationPolicyAccessory);
