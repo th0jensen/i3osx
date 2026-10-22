@@ -4,19 +4,23 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified deployment PID: 40110
+Current verified deployment PID: 44187
 
 Validation:
-- just check: PASS (formatting, 113 tests, debug build, release build).
+- just check: PASS (formatting, 115 tests, debug build, release build).
+- just render-smoke: PASS (offscreen rendering, direct server movement and
+  AppKit origin reconciliation using only the probe's own panels).
 - just install: PASS (signed staging artifact, hidden renderer/selector preflight,
   atomic replacement, stable installed process path and startup survival check).
 - just smoke: PASS (signature, Accessibility, config/state parsing, AX inventory,
   offscreen title rendering, 32 move/resize steps on its own hidden companions,
+  64 worker-thread server transactions checked against both panel positions,
+  return to the original AppKit cached position,
   preference ownership, running process).
 - Live desktop snapshot: 1 display, 1 tiled owner, 4 floating owners.
 - Native title replacement candidates in this snapshot: 0. Unified/custom chrome
   uses the external title fallback; no claim of universal native chrome removal.
-- Direct WindowServer bounds reads: 32/32 successful, mean 25.0 microseconds/read.
+- Direct WindowServer bounds reads: 32/32 successful, mean 15.1 microseconds/read.
   This measures the read call only, not end-to-end visual drag latency.
 - Configured corner radius 0.25 matches the durable ownership journal.
 - Explicit just stop in the previous pass restored the original corner preference
@@ -24,6 +28,25 @@ Validation:
 - Startup recovery also restored an earlier interrupted deployment's journal.
 
 Latest QA follow-up implemented:
+- User reports slow movement essentially flawless; rapid dragging still opens
+  gaps between owner and companions. Translation now uses a registry of only
+  our panel IDs and relative offsets, independent of AppKit and the manager.
+- Movement notifications on either thread can submit both companion positions
+  in one direct WindowServer transaction. No global update freeze, CA flush,
+  NSWindow layout or dispatch to main is needed for ordinary translation.
+- AppKit retains resize/style/lifecycle handling, plus runtime fallback. Its
+  cached origins are reconciled from the last server position before handoff.
+  Registry access serializes with panel removal before destruction.
+- Expanded offscreen smoke checks revealed initial backing/ordering must settle
+  before testing direct movement. The preflight now does so, verifies actual
+  positions through 64 reversals, and verifies returning to AppKit control.
+- Owned cross-process API experiments and an REA trace are retained under
+  docs/evidence/rapid-motion-probe.{m,json}. Foreign movement-group and relative
+  origin calls were ineffective or rejected in these probes; they are not used.
+- This reduces notification-to-presentation work; it does not establish a shared
+  owner/companion presentation frame or promise zero visible gaps at high speed.
+
+Retained from earlier QA passes:
 - User reports much better movement with some remaining minor "jelliness".
 - Main-thread WindowServer move/resize callbacks now update the affected owner's
   companions immediately. Off-main/reentrant callbacks coalesce onto main, and
@@ -36,7 +59,6 @@ Latest QA follow-up implemented:
 - No claim of zero visible separation: companion windows still follow separately
   rendered owner windows, and visual drag latency was not measured by smoke tests.
 
-Retained from earlier QA passes:
 - User found radius 0.01 ineffective. Raised it to 0.25 as the next intermediate
   experiment between 0.01 and the effective 0.5; minimum effective value unknown.
 - Removed the half-point inward overlap. The entire 2-point border now sits
@@ -67,6 +89,8 @@ Backups:
   ~/Library/Application Support/i3osx/deployment-backups/20261022-202749-qa3
 - Installation/config/state/journal before the latest movement pass:
   ~/Library/Application Support/i3osx/deployment-backups/20261022-203207-qa4
+- Installation/config/state/journal before direct companion transactions:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-204700-qa5
 
 Installation hardening during this work:
 - Replaced the stale default signing-certificate hash with the available matching
@@ -80,7 +104,8 @@ User QA pending:
 - Perceived drag latency, overlapping-app stacking, native toolbar usability,
   floating tab grouping, minimize/restore, Spaces/fullscreen and display changes.
 - No clicks, simulated drags of user windows, app restarts, or screenshots were
-  used for smoke QA. The new movement probe operates only on its hidden panels.
+  used for smoke QA. Movement probes operate only on their own panels, either
+  hidden or ordered far outside all display bounds.
   The user is testing the live desktop while the Mac remains in use.
 
 See window-decorations-qa.md for configuration, shortcuts and platform limits.

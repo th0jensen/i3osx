@@ -24,6 +24,7 @@ pub(crate) unsafe fn run() -> Result<(), String> {
         .or(floating.first())
         .ok_or("no eligible on-screen window available for the render probe")?;
     decoration::smoke_render(owner)?;
+    decoration::smoke_server_motion(owner)?;
     if std::env::args().any(|arg| arg == "--inspect-titlebars") {
         for window in tiled.iter().chain(&floating) {
             println!("{}", decoration::describe_titlebar(window));
@@ -38,7 +39,7 @@ pub(crate) unsafe fn run() -> Result<(), String> {
         })
         .count();
     println!(
-        "smoke: accessibility=granted displays={} tiled={} floating={} native-title-replacements={} offscreen-title=rendered hidden-companion-geometry=passed",
+        "smoke: accessibility=granted displays={} tiled={} floating={} native-title-replacements={} offscreen-title=rendered hidden-companion-geometry=passed offscreen-server-transactions=64/64",
         screens.len(),
         tiled.len(),
         floating.len(),

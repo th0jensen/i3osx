@@ -1,0 +1,182 @@
+{
+  "evidence_id": "ev_4970af9aafb14ba965abfadcf1714469bcdc88ec91a8af565de1a97a8c9ac90a",
+  "subject": {
+    "name": "i3osx_movement_group_probe",
+    "digest": {
+      "sha256": "9abe13b2dde46961d1d7f7f455b34ba89eb6a8598209328589622aca31e2bb16"
+    },
+    "local_path": "/private/tmp/i3osx_movement_group_probe",
+    "format": "mach-o",
+    "architecture": "arm64"
+  },
+  "provider": {
+    "id": "native-macos",
+    "name": "macOS native inspection utilities",
+    "version": null
+  },
+  "analysis_profile": null,
+  "predicate_type": "rea.analysis",
+  "operation": "observe_native_calls",
+  "parameters": {
+    "breakpoints": [
+      {
+        "kind": "function",
+        "name": "SLSTransactionMoveWindowWithGroup"
+      }
+    ],
+    "arguments": [],
+    "environment": {},
+    "duration_ms": 10000,
+    "max_events": 30,
+    "argument_registers": 3,
+    "backtrace_frames": 2
+  },
+  "raw_result": null,
+  "normalized_result": {
+    "target": {
+      "path": "/private/tmp/i3osx_movement_group_probe",
+      "sha256": "9abe13b2dde46961d1d7f7f455b34ba89eb6a8598209328589622aca31e2bb16",
+      "architecture": "arm64",
+      "arguments": [],
+      "environment": {},
+      "working_directory": null,
+      "launch_identity": {
+        "loaded_image_sha256": null,
+        "file_device": "16777233",
+        "file_inode": "106513853",
+        "selected_file_sha256": "9abe13b2dde46961d1d7f7f455b34ba89eb6a8598209328589622aca31e2bb16",
+        "module_path": "/private/tmp/i3osx_movement_group_probe",
+        "module_uuid": "EB80683D-32B2-3569-B1D2-BCEE7D0CE13D",
+        "stable": true
+      }
+    },
+    "debugger": {
+      "path": "/Applications/Xcode.app/Contents/Developer/usr/bin/lldb",
+      "sha256": "09494254926cadce28b7492cfee55cde1d6e03520ffdaf31fb1f6e42c3520d41",
+      "version": "lldb-2103.0.34.103"
+    },
+    "process": {
+      "pid": 43161,
+      "outcome": "exited",
+      "exit_status": 0,
+      "exit_description": null,
+      "terminated": true,
+      "elapsed_ms": 5535.665,
+      "stdout": {
+        "text": "cross-process add=1001 owner delta=(200.0,-200.0) child delta=(-2.0,-1.0) AppKit child origin=(-10000.0,-10000.0)\nafter companion cache sync: child delta=(197.0,-202.0) owner extra delta=(0.0,0.0)\nremove=1001\nafter detach child extra delta=(0.0,0.0)\nserver relative child=(-200.0,200.0), expected=(-2,-22)\ndirect relative result=1001\ndirect relative child=(-200.0,200.0)\nown direct transaction position error=(0.0,0.0)\nafter relative owner move: owner delta=(200.0,-200.0) child delta=(198.0,-222.0)\n",
+        "bytes": 500,
+        "truncated": false,
+        "complete": true
+      },
+      "stderr": {
+        "text": "2026-10-22 20:44:50.706784+0200 i3osx_movement_group_probe[43161:365197] [Connection] Unable to get remoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 \"connection to service named com.apple.linkd.autoShortcut\" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}\n2026-10-22 20:44:50.707112+0200 i3osx_movement_group_probe[43161:365197] [Application] Error registering app with AppIntents framework: Error Domain=NSCocoaErrorDomain Code=4097 \"connection to service named com.apple.linkd.autoShortcut\" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}\n2026-10-22 20:44:50.747766+0200 i3osx_movement_group_probe[43199:365313] [Connection] Unable to get remoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 \"connection to service named com.apple.linkd.autoShortcut\" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}\n2026-10-22 20:44:50.748044+0200 i3osx_movement_group_probe[43199:365313] [Application] Error registering app with AppIntents framework: Error Domain=NSCocoaErrorDomain Code=4097 \"connection to service named com.apple.linkd.autoShortcut\" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}\n2026-10-22 20:44:50.764562+0200 i3osx_movement_group_probe[43199:365312] [WindowTab] Cannot index window tabs due to missing main bundle identifier\n2026-10-22 20:44:50.862982+0200 i3osx_movement_group_probe[43161:365097] [WindowTab] Cannot index window tabs due to missing main bundle identifier\n2026-10-22 20:44:51.812481+0200 i3osx_movement_group_probe[43199:365314] [Connection] Unable to get remoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 \"connection to service named com.apple.linkd.autoShortcut\" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}\n2026-10-22 20:44:51.812522+0200 i3osx_movement_group_probe[43199:365314] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 \"connection to service named com.apple.linkd.autoShortcut\" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}\n2026-10-22 20:44:52.720199+0200 i3osx_movement_group_probe[43161:365197] [Connection] Unable to get remoteObjectProxy, error: Error Domain=NSCocoaErrorDomain Code=4097 \"connection to service named com.apple.linkd.autoShortcut\" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}\n2026-10-22 20:44:52.720226+0200 i3osx_movement_group_probe[43161:365197] [Connection] Unable to re-register with Process Instance Registry, error: Error Domain=NSCocoaErrorDomain Code=4097 \"connection to service named com.apple.linkd.autoShortcut\" UserInfo={NSDebugDescription=connection to service named com.apple.linkd.autoShortcut}\n",
+        "bytes": 2870,
+        "truncated": false,
+        "complete": true
+      },
+      "other_stops": [
+        "signal SIGSTOP"
+      ]
+    },
+    "breakpoints": [
+      {
+        "index": 0,
+        "request": {
+          "kind": "function",
+          "name": "SLSTransactionMoveWindowWithGroup",
+          "module": null
+        },
+        "location_count": 1,
+        "locations": [
+          {
+            "load_address": "0x19695dfbc",
+            "file_address": "0x18273dfbc",
+            "module": "SkyLight",
+            "module_path": "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
+            "symbol": "SLSTransactionMoveWindowWithGroup"
+          }
+        ]
+      }
+    ],
+    "events": [
+      {
+        "sequence": 0,
+        "elapsed_ms": 5319.853,
+        "thread_id": 365097,
+        "breakpoint_index": 0,
+        "load_address": "0x19695dfbc",
+        "file_address": "0x18273dfbc",
+        "module": "SkyLight",
+        "module_path": "/System/Library/PrivateFrameworks/SkyLight.framework/Versions/A/SkyLight",
+        "symbol": "SLSTransactionMoveWindowWithGroup",
+        "receiver_class": null,
+        "selector": null,
+        "registers": [
+          {
+            "name": "x0",
+            "value": "0x74f4c0e180"
+          },
+          {
+            "name": "x1",
+            "value": "0x497"
+          },
+          {
+            "name": "x2",
+            "value": "0xc1"
+          }
+        ],
+        "backtrace": [
+          {
+            "load_address": "0x10000141c",
+            "file_address": "0x10000141c",
+            "module": "i3osx_movement_group_probe",
+            "module_path": "/private/tmp/i3osx_movement_group_probe",
+            "symbol": "main"
+          },
+          {
+            "load_address": "0x1946d8d7c",
+            "file_address": "0x31d7c",
+            "module": "dyld",
+            "module_path": "/usr/lib/dyld",
+            "symbol": "start"
+          }
+        ]
+      }
+    ],
+    "coverage": {
+      "status": "complete",
+      "event_limit_reached": false,
+      "resource_limit_reached": false,
+      "unresolved_breakpoints": []
+    },
+    "limitations": [
+      "Only entries are observed; return values, floating-point and stack-passed arguments are not captured.",
+      "Registers are the raw integer argument registers at entry. For Objective-C methods the first two hold the receiver and the selector.",
+      "Receiver classes come from LLDB's Objective-C runtime reader without running target code; they are null for class methods and for receivers LLDB cannot classify.",
+      "Calls that never reach a symbol's entry, such as inlined code or objc_direct methods called directly, are not observed.",
+      "The target is launched directly under LLDB, not through LaunchServices; LLDB disables ASLR for it, so load addresses can equal file addresses.",
+      "The observation window is checked about once a second, and recording pauses the process at every entry, which slows it.",
+      "The selected pathname digest and LLDB module identity are checked around launch. No immutable executable snapshot is used; concurrent in-place mutation or replacement and restoration cannot be ruled out, so the loaded-image digest remains unknown."
+    ]
+  },
+  "confidence": "observed",
+  "authority": "shipped-artifact",
+  "environment": null,
+  "limitations": [
+    "Only entries are observed; return values, floating-point and stack-passed arguments are not captured.",
+    "Registers are the raw integer argument registers at entry. For Objective-C methods the first two hold the receiver and the selector.",
+    "Receiver classes come from LLDB's Objective-C runtime reader without running target code; they are null for class methods and for receivers LLDB cannot classify.",
+    "Calls that never reach a symbol's entry, such as inlined code or objc_direct methods called directly, are not observed.",
+    "The target is launched directly under LLDB, not through LaunchServices; LLDB disables ASLR for it, so load addresses can equal file addresses.",
+    "The observation window is checked about once a second, and recording pauses the process at every entry, which slows it.",
+    "The selected pathname digest and LLDB module identity are checked around launch. No immutable executable snapshot is used; concurrent in-place mutation or replacement and restoration cannot be ruled out, so the loaded-image digest remains unknown."
+  ],
+  "relationship_coverage": null,
+  "locations": [
+    {
+      "kind": "artifact-path",
+      "path": "/private/tmp/i3osx_movement_group_probe"
+    }
+  ],
+  "evidence_links": []
+}

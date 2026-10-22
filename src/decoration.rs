@@ -304,6 +304,8 @@ struct WindowDecoration {
     configured: bool,
     border_width: f64,
     owner_frame: Frame,
+    motion_owner: Option<u32>,
+    pending_server_frame: std::cell::Cell<Option<Frame>>,
 }
 
 #[derive(Default)]
@@ -315,6 +317,9 @@ pub(crate) struct Decorations {
 
 impl Decorations {
     pub(crate) unsafe fn track_frame(&mut self, owner_id: u32, frame: Frame) {
+        if crate::companion_motion::follow(owner_id) {
+            return;
+        }
         for (key, decoration) in &mut self.windows {
             if key.window_id == Some(owner_id) {
                 decoration.follow_owner(frame);
@@ -324,6 +329,12 @@ impl Decorations {
 
     pub(crate) unsafe fn track_live(&mut self) {
         for (key, decoration) in &mut self.windows {
+            if key
+                .window_id
+                .is_some_and(|id| crate::companion_motion::follow(id))
+            {
+                continue;
+            }
             if let Some(frame) = key
                 .window_id
                 .and_then(|id| crate::window_events::live_bounds(id))
@@ -333,8 +344,8 @@ impl Decorations {
         }
     }
 
-    pub(crate) unsafe fn reorder_owners(&self, owners: &[u32]) {
-        for (key, decoration) in &self.windows {
+    pub(crate) unsafe fn reorder_owners(&mut self, owners: &[u32]) {
+        for (key, decoration) in &mut self.windows {
             if let Some(owner) = key.window_id.filter(|id| owners.contains(id)) {
                 decoration.order_above(owner);
             }
@@ -485,6 +496,8 @@ impl WindowDecoration {
             configured: false,
             border_width: 0.0,
             owner_frame: spec.owner.frame,
+            motion_owner: None,
+            pending_server_frame: std::cell::Cell::new(None),
         }
     }
 
@@ -496,7 +509,11 @@ impl WindowDecoration {
         owner: u32,
         reorder: bool,
     ) {
-        let first = !self.configured;
+        // Stop the callback-thread path before AppKit changes size, visibility or
+        // appearance. Re-register only after its cached frames are reconciled.
+        self.suspend_motion();
+        let pending = self.pending_server_frame.take();
+        let first = !self.configured || pending.is_some();
         let outer_changed = first || frame_needs_update(self.geometry.outer, geometry.outer);
         let title_geometry_changed = first
             || match (self.geometry.title, geometry.title) {
@@ -515,6 +532,12 @@ impl WindowDecoration {
                 .iter()
                 .zip(&spec.tabs)
                 .any(|(a, b)| a != b || a.title != b.title);
+        let updates =
+            (outer_changed || title_geometry_changed || style_changed || title_changed || reorder)
+                .then(|| CompanionFrameUpdate::new());
+        if let Some(frame) = pending {
+            self.reconcile_server_frame(frame);
+        }
         self.geometry = geometry;
         self.owner_frame = spec.owner.frame;
         self.floating = spec.floating;
@@ -561,40 +584,104 @@ impl WindowDecoration {
         }
         self.configured = true;
         self.border_width = border;
+        drop(updates);
+        self.resume_motion(owner);
     }
 
     unsafe fn hide(&self) {
+        self.suspend_motion();
         let _: () = msg_send![self.ring, orderOut: nil];
         let _: () = msg_send![self.panel, orderOut: nil];
     }
 
-    unsafe fn order_above(&self, owner: u32) {
+    unsafe fn order_above(&mut self, owner: u32) {
+        self.suspend_motion();
+        let pending = self.pending_server_frame.take();
+        let updates = CompanionFrameUpdate::new();
+        if let Some(frame) = pending {
+            self.reconcile_server_frame(frame);
+            self.geometry = follow_geometry(self.geometry, self.owner_frame, frame);
+            self.owner_frame = frame;
+        }
         if self.border_width > 0.0 {
             let _: () = msg_send![self.ring, orderWindow: 1_i64 relativeTo: owner as i64];
         }
         if self.geometry.title.is_some() {
             let _: () = msg_send![self.panel, orderWindow: 1_i64 relativeTo: owner as i64];
         }
+        drop(updates);
+        self.resume_motion(owner);
     }
 
     unsafe fn follow_owner(&mut self, frame: Frame) -> bool {
         if !decoration_frame_changed(self.owner_frame, frame) {
             return false;
         }
+        self.suspend_motion();
         let bounds = follow_geometry(self.geometry, self.owner_frame, frame);
         let resize = (frame.width - self.owner_frame.width).abs() > 0.01
             || (frame.height - self.owner_frame.height).abs() > 0.01;
         // Present both companions together. In particular, a layer-backed ring
         // must not ease towards its new size while the owner's frame moves now.
         // No AX calls, discovery or drawing of foreign windows inside this scope.
-        let _updates = CompanionFrameUpdate::new();
+        let updates = CompanionFrameUpdate::new();
+        if let Some(frame) = self.pending_server_frame.take() {
+            self.reconcile_server_frame(frame);
+        }
         move_panel(self.ring, bounds.outer, resize);
         if let Some(title) = bounds.title {
             move_panel(self.panel, title, resize);
         }
         self.geometry = bounds;
         self.owner_frame = frame;
+        drop(updates);
+        if let Some(owner) = self.motion_owner {
+            self.resume_motion(owner);
+        }
         true
+    }
+
+    unsafe fn suspend_motion(&self) {
+        if let Some(owner) = self.motion_owner {
+            let ring: i64 = msg_send![self.ring, windowNumber];
+            if let Some(frame) = crate::companion_motion::remove(owner, ring as u32) {
+                self.pending_server_frame.set(Some(frame));
+            }
+        }
+    }
+
+    unsafe fn reconcile_server_frame(&self, frame: Frame) {
+        // AppKit's cached origins stayed idle while WindowServer moved these
+        // panels. Seed them with the last actual position before applying a new
+        // target, including when that target equals the old cached origin.
+        let actual = follow_geometry(self.geometry, self.owner_frame, frame);
+        move_panel(self.ring, actual.outer, false);
+        if let Some(title) = actual.title {
+            move_panel(self.panel, title, false);
+        }
+    }
+
+    unsafe fn resume_motion(&mut self, owner: u32) {
+        if owner == 0 {
+            return;
+        }
+        self.motion_owner = Some(owner);
+        let ring: i64 = msg_send![self.ring, windowNumber];
+        let title_id: i64 = msg_send![self.panel, windowNumber];
+        if ring <= 0 || title_id <= 0 {
+            return;
+        }
+        let surface = |id, frame: Frame| crate::companion_motion::Surface {
+            id,
+            dx: frame.x - self.owner_frame.x,
+            dy: frame.y - self.owner_frame.y,
+        };
+        crate::companion_motion::register(
+            owner,
+            self.owner_frame,
+            surface(ring as u32, self.geometry.outer),
+            self.geometry.title.map(|f| surface(title_id as u32, f)),
+        );
     }
 }
 
@@ -1075,6 +1162,63 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// These panels are ordered far outside every display, never key or activated.
+/// The worker checks actual server positions through 64 rapid direction changes.
+pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), String> {
+    let screens = screen_infos();
+    let base = Frame {
+        x: screens.iter().map(|s| s.frame.x).fold(0.0_f64, f64::min) - 20000.0,
+        y: screens.iter().map(|s| s.frame.y).fold(0.0_f64, f64::min) - 20000.0,
+        width: 400.0,
+        height: 300.0,
+    };
+    let mut owner = owner.clone();
+    owner.frame = base;
+    owner.window_id = None;
+    let spec = DecorationSpec {
+        tabs: vec![owner.key()],
+        owner,
+        floating: true,
+        replacement: None,
+        focused: true,
+    };
+    let bounds = geometry(base, Some(22.0), None, 2.0, 0.0, true);
+    let mut decoration = WindowDecoration::new(1, &spec, bounds);
+    decoration.update(&spec, bounds, 2.0, 0, false);
+    let _: () = msg_send![decoration.ring, orderFront: nil];
+    let _: () = msg_send![decoration.panel, orderFront: nil];
+    let app: id = msg_send![class!(NSApplication), sharedApplication];
+    let _: () = msg_send![app, updateWindows];
+    let _: () = msg_send![class!(CATransaction), flush];
+    // Allow AppKit's initial ordering/backing transaction to reach the server
+    // before testing independent moves of these newly created surfaces.
+    let run_loop: id = msg_send![class!(NSRunLoop), currentRunLoop];
+    let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02_f64];
+    let _: () = msg_send![run_loop, runUntilDate: until];
+    let ring: i64 = msg_send![decoration.ring, windowNumber];
+    let title: i64 = msg_send![decoration.panel, windowNumber];
+    let ring = crate::companion_motion::Surface {
+        id: ring as u32,
+        dx: -2.0,
+        dy: -24.0,
+    };
+    let title = crate::companion_motion::Surface {
+        id: title as u32,
+        dx: 0.0,
+        dy: -22.0,
+    };
+    let last = crate::companion_motion::smoke_pair(base, ring, title)?;
+    // Returning to the original cached frame must still move the actual server
+    // windows back. This catches stale AppKit origins after direct translation.
+    decoration.pending_server_frame.set(Some(last));
+    decoration.update(&spec, bounds, 2.0, 0, false);
+    let _: () = msg_send![app, updateWindows];
+    let _: () = msg_send![class!(CATransaction), flush];
+    let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02_f64];
+    let _: () = msg_send![run_loop, runUntilDate: until];
+    crate::companion_motion::smoke_position(base, ring, title)
 }
 
 #[cfg(test)]

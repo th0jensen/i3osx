@@ -111,6 +111,11 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
         return;
     }
     if matches!(event, 806 | 807) {
+        // Translation does not need AppKit: the registry contains only our own
+        // server window IDs. This path also runs on notification worker threads.
+        if crate::companion_motion::follow(id) {
+            return;
+        }
         // RetroMac also handles main-thread server events inline. Avoid adding
         // another run-loop turn of visible lag, but never re-enter an active
         // manager operation or touch AppKit from a WindowServer worker thread.
@@ -126,6 +131,7 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
     if matches!(event, 816 | 1326)
         && let Ok(mut leaving) = LEAVING.lock()
     {
+        crate::companion_motion::suspend(id);
         leaving.push(id);
     }
     if event == 808 {

@@ -4,6 +4,7 @@ use cocoa::appkit::{NSApplication, NSApplicationActivationPolicyAccessory};
 use cocoa::base::nil;
 use cocoa::foundation::NSAutoreleasePool;
 
+mod companion_motion;
 mod config;
 mod corners;
 mod decoration;
@@ -51,9 +52,13 @@ fn main() {
                 element: native::AXUIElementCreateApplication(std::process::id() as libc::pid_t),
                 manager_index: 0,
             };
-            match decoration::smoke_render(&owner) {
+            match decoration::smoke_render(&owner)
+                .and_then(|_| decoration::smoke_server_motion(&owner))
+            {
                 Ok(()) => {
-                    println!("smoke: hidden title drawing and owner-ordering selector verified");
+                    println!(
+                        "smoke: title drawing, owner-ordering selector and offscreen server motion verified"
+                    );
                     return;
                 }
                 Err(error) => {

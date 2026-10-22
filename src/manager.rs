@@ -303,7 +303,7 @@ impl WindowManager {
             // window, rebuilding specs or reordering unrelated floaters.
             if !self.paused && !self.space_overlay_suppressed && !self.fullscreen_overlay_suppressed
             {
-                self.decorations.borrow().reorder_owners(reordered);
+                self.decorations.borrow_mut().reorder_owners(reordered);
             }
             for &owner in moved {
                 self.track_decoration_owner(owner);

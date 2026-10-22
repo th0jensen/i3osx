@@ -18,6 +18,10 @@ default:
 build:
     cargo build --release --locked
 
+# Exercise drawing and direct server movement using only this process's offscreen panels.
+render-smoke: build
+    target/release/i3osx --render-smoke
+
 # Run the regression suite.
 test:
     cargo test --locked
