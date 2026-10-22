@@ -4,10 +4,29 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified runtime: b88f726cc1689b0d265d17ad64721edee04b8d36
-Current verified deployment PID: 82231
+Current verified runtime: 6944e1010112d296914a042376a99245ee1ab8d1
+Current verified deployment PID: 86079
 
-Current P1 native-gap revision — b88f726 (motion change 69b8f93):
+Current Mission Control rollback — 6944e10:
+- User reported that the entry follow/fade experiment did not work and asked
+  for a revert. Reverted 40945e4; source is identical to pre-experiment b88f726.
+  Decorations immediately hide and tracking pauses during overview again.
+  P1 drag tracking, Design B, cursor filter and square-corner opt-in retained.
+- just check PASS: 124 tests, formatting, debug/release builds. Signed render
+  preflight, just install and installed just smoke PASS. PID 86079 survives.
+  Synthetic hide/pause/restore, inactive culling, 64 moves, 8 no-rewind
+  repaints, 9 focus phases and 16 main-blocked hierarchy cases all pass.
+- Installed snapshot: 1 display, 1 tiled, 4 floating, 1 border-only client.
+  Direct bounds/level reads (32): p50 64.2 us, p95 137.5, max 147.9;
+  public snapshots (32): p50 329.0 us, p95 662.4, max 2654.2.
+  Separate bounds reads 32/32, mean 52.1 us. API timings, not visual latency.
+  Global radius 0.5 and journal verified; no user app restarted.
+- No real user window, Mission Control or Cmd-Tab was manipulated by probes.
+  The failed experiment passed synthetic smoke but failed real user QA;
+  synthetic geometry does not establish actual overview presentation behavior.
+- Backup: /Users/thomas/Library/Application Support/i3osx/deployment-backups/20261022-235559-qa18-revert-immediate-hide
+
+Previous P1 native-gap deployment — b88f726 (motion change 69b8f93):
 - User made residual rapid native-chrome gap priority one. User separately
   confirmed square client corners after the corner-only option was enabled.
 - Owned transparent-panel timing: 128 paired moves per commit flag, matching

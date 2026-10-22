@@ -1,6 +1,8 @@
 # Window decorations: Design B and QA
 
-Branch: `feature/i3-window-decorations`. Current runtime: `b88f726`.
+Branch: `feature/i3-window-decorations`. Current runtime: `6944e10`.
+
+The Mission Control entry fade/follow experiment was rejected in live user QA and reverted. Decorations hide immediately and tracking pauses during the overview again. The P1 drag-tracking revision, Design B native controls, cursor filter and square-client-corner option remain intact.
 
 The current direction is fully Design B: an external i3 title and square outline around native client chrome. Native headings, toolbars and controls remain. You separately authorized square client corners; the new opt-in now requests radius 0.5 globally after apps reopen. Design C title coverage remains removed. Its old corner-mode/radius keys are retired; the new corner-only boolean is independent of title styling. Existing config files still load, but `titlebar_mode`, `native_titlebar_height`, `corner_mode` and `corner_radius_points` are retired and ignored. They cannot enable native coverage or a corner override.
 

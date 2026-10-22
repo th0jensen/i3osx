@@ -1,6 +1,6 @@
 {
   "date": "2026-10-22",
-  "runtime": "b88f726cc1689b0d265d17ad64721edee04b8d36",
+  "runtime": "6944e1010112d296914a042376a99245ee1ab8d1",
   "branch": "feature/i3-window-decorations",
   "request": "Remove elevated active chrome and top-tab clipping, retain status placement, revert fully to Design B, add borders for client windows.",
   "implementation": {
@@ -28,21 +28,21 @@
     }
   },
   "validation": {
-    "checks": "just check: 124 tests, formatting, warning-free debug/release builds; render-smoke, signed preflight, install and installed smoke passed.",
+    "checks": "just check: 124 tests, formatting, debug/release builds; signed render preflight, just install and installed just smoke passed after rollback.",
     "movement": "64 paired moves/AppKit handoff; 16 main-blocked inline/idle cases through owner levels 0/3/8/19 and sublevels 0/17. Both active companions must match owner level and use sublevel + 1; both below synthetic system UI at 101.",
     "hierarchy": "Simulated system window at 101 above both companions and top tabs; simulated status remains 502. Inactive relative ordering, sampling suspension and isolated overview hide/pause/restore pass.",
     "corner_restore": "Global radius 0.5 and original-absence journal verified; user subsequently confirmed square corners. No user app was restarted by automation.",
-    "installed_pid": 82231,
+    "installed_pid": 86079,
     "snapshot": {
       "displays": 1,
       "tiled": 1,
-      "floating": 3,
-      "border_only_clients": 0
+      "floating": 4,
+      "border_only_clients": 1
     },
     "bounds_reads": {
       "success": 32,
       "total": 32,
-      "mean_microseconds": 37.9,
+      "mean_microseconds": 52.1,
       "scope": "read-call timing, not visual drag latency"
     },
     "focus_probe": "Nine hidden RGB/title-state phases include pointer release, auxiliary focus gain/loss, application deactivation while pointer ownership is held, stale cached focus after deactivation and fresh native confirmation. No visible auxiliary title.",
@@ -54,19 +54,19 @@
     "motion_reads_us": {
       "scope": "32 read-only existing-owner calls per path; not visual drag latency",
       "direct": {
-        "p50": 87.3,
-        "p95": 101.8,
-        "max": 140.2
+        "p50": 64.2,
+        "p95": 137.5,
+        "max": 147.9
       },
       "public_snapshot": {
-        "p50": 462.2,
-        "p95": 505.7,
-        "max": 751.1
+        "p50": 329.0,
+        "p95": 662.4,
+        "max": 2654.2
       }
     },
     "independent_oracle": "Probe surface bounds and level assertions explicitly use public server snapshots, independently of optimized production read path."
   },
-  "backup": "~/Library/Application Support/i3osx/deployment-backups/20261022-233156-qa17-priority-native-gap",
+  "backup": "/Users/thomas/Library/Application Support/i3osx/deployment-backups/20261022-235559-qa18-revert-immediate-hide",
   "limits": [
     "No real user window or system overview/switcher was manipulated.",
     "Embedded alerts/sheets without distinct CG surfaces cannot receive an independent outline.",
@@ -77,10 +77,11 @@
     "No live managed drag or rapid Cmd-Tab was automated. Synthetic geometry and color checks do not establish end-to-end timing, foreign AX responsiveness, absence of jelly under load, or GPU savings. Gesture-scoped suppression restoration was source-reviewed; no user app attribute was toggled by the smoke probes.",
     "Global 0.5 preference and exact-original journal are verified, not live per-window reshaping. App-specific corner masks and cached rendering remain user QA after manual app reopening."
   ],
-  "previous_runtime": "4c38fe6ac2c838647002d704b3c0fcebe7516caf",
+  "previous_runtime": "40945e42cf3a8b34f9d01bd23a2fa820ae7448b1",
   "latest_user_qa": {
     "native_drag": "P1 residual native gap on previous revision. New direct-read / 1 ms follower revision deployed; visual acceptance pending.",
     "caps_lock": "User identifies Ghostty as popup host. Current tightened eligibility/service filter awaits visual acceptance; popup was not captured during passive AX sampling.",
-    "corners": "User: It now has square corners. Native controls retained; broader app coverage untested."
+    "corners": "User: It now has square corners. Native controls retained; broader app coverage untested.",
+    "mission_control": "The Mission Control entry fade/follow experiment was rejected in live user QA and reverted. Decorations hide immediately and tracking pauses during the overview again. The P1 drag-tracking revision, Design B native controls, cursor filter and square-client-corner option remain intact."
   }
 }
