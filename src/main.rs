@@ -5,7 +5,6 @@ use cocoa::base::nil;
 use cocoa::foundation::NSAutoreleasePool;
 
 mod companion_motion;
-mod companion_presentation;
 mod config;
 mod corners;
 mod decoration;
@@ -60,7 +59,7 @@ fn main() {
             {
                 Ok(()) => {
                     println!(
-                        "smoke: offscreen title drawing, transparent server motion (64/64), main-blocked layer hierarchy (16/16; 8 inline + 8 idle), inactive culling, bounded overview fade/transform (or unavailable-API safe hide), interruption/exit restoration and ordering selector verified"
+                        "smoke: offscreen title drawing, transparent server motion (64/64), main-blocked layer hierarchy (16/16; 8 inline + 8 idle), inactive culling, Mission Control suppression/restoration and ordering selector verified"
                     );
                     return;
                 }

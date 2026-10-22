@@ -250,18 +250,9 @@ impl WindowManager {
         self.cancel_split_resize();
         self.decoration_drag = None;
         self.geometry_worker.cancel_pending();
-        self.decorations
-            .borrow()
-            .overview_input(crate::mission_control::active());
         self.hide_overlays();
         if !crate::mission_control::active() {
             crate::events::schedule_refresh_next_run_loop();
-        }
-    }
-
-    pub(crate) unsafe fn mission_control_fade_finished(&self) {
-        if crate::mission_control::active() && !crate::companion_motion::overview_fading() {
-            self.decorations.borrow().finish_overview_fade();
         }
     }
 

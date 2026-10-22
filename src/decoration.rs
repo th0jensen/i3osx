@@ -410,23 +410,6 @@ impl Decorations {
         }
     }
 
-    pub(crate) unsafe fn finish_overview_fade(&self) {
-        // Server surfaces are already transparent and ordered out. Settle
-        // AppKit's visibility flags without discarding the retained registry;
-        // exit resets server alpha/transform before normal reconciliation.
-        for decoration in self.windows.values() {
-            let _: () = msg_send![decoration.ring,orderOut:nil];
-            let _: () = msg_send![decoration.panel,orderOut:nil];
-        }
-    }
-
-    pub(crate) unsafe fn overview_input(&self, hidden: bool) {
-        for decoration in self.windows.values() {
-            let _: () =
-                msg_send![decoration.panel,setIgnoresMouseEvents: if hidden { YES } else { NO }];
-        }
-    }
-
     pub(crate) fn clear(&mut self) {
         self.windows.clear();
     }
@@ -627,14 +610,6 @@ impl WindowDecoration {
     }
 
     unsafe fn hide(&self) {
-        if crate::mission_control::active()
-            && self.motion_owner.is_some_and(|owner| {
-                let ring: i64 = msg_send![self.ring, windowNumber];
-                crate::companion_motion::retained_for_overview(owner, ring as u32)
-            })
-        {
-            return;
-        }
         self.suspend_motion();
         let ring: i64 = msg_send![self.ring, windowNumber];
         crate::companion_motion::forget_resting_stack(ring as u32);
@@ -816,9 +791,6 @@ fn follow_geometry(geometry: DecorationGeometry, old: Frame, new: Frame) -> Deco
 impl Drop for WindowDecoration {
     fn drop(&mut self) {
         unsafe {
-            // Destruction must bypass overview retention before panel IDs can
-            // disappear or be reused. The fade never keeps a dead surface.
-            self.suspend_motion();
             self.hide();
             let _: () = msg_send![self.ring, release];
             let _: () = msg_send![self.panel, release];

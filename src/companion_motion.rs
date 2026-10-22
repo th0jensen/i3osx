@@ -75,9 +75,6 @@ static INTERACTION_OWNER: AtomicU32 = AtomicU32::new(u32::MAX);
 static AWAITING_NATIVE_FOCUS: AtomicBool = AtomicBool::new(false);
 static PROBE_SAMPLES: AtomicU64 = AtomicU64::new(0);
 static SAMPLE_WRITER: Mutex<()> = Mutex::new(());
-static OVERVIEW_FADE: Mutex<Option<Instant>> = Mutex::new(None);
-static OVERVIEW_SAMPLES: AtomicU64 = AtomicU64::new(0);
-static OVERVIEW_TRANSFORMED: AtomicU64 = AtomicU64::new(0);
 // AX writes are independently capped. The server-only follower uses a shorter
 // interval during input to reduce the phase gap after native server-side moves.
 pub(crate) const ACTIVE_SAMPLE_PERIOD: Duration = Duration::from_nanos(4_166_667);
@@ -211,19 +208,7 @@ pub(crate) fn presentation_owner(native_owner: Option<u32>) -> Option<u32> {
 pub(crate) unsafe fn mission_control_changed(hidden: bool) {
     let mut windows = WINDOWS.lock().unwrap();
     if hidden {
-        OVERVIEW_SAMPLES.store(0, Ordering::Relaxed);
-        OVERVIEW_TRANSFORMED.store(0, Ordering::Relaxed);
-    }
-    *OVERVIEW_FADE.lock().unwrap() =
-        if hidden && !windows.is_empty() && crate::companion_presentation::available() {
-            Some(Instant::now())
-        } else {
-            None
-        };
-    if hidden {
-        if OVERVIEW_FADE.lock().unwrap().is_none()
-            && let Some(api) = api()
-        {
+        if let Some(api) = api() {
             let tx = (api.create)(SLSMainConnectionID());
             if !tx.is_null() {
                 for motion in windows.values() {
@@ -236,123 +221,12 @@ pub(crate) unsafe fn mission_control_changed(hidden: bool) {
             }
         }
     } else {
-        if let Some(api) = api() {
-            let tx = (api.create)(SLSMainConnectionID());
-            if !tx.is_null() {
-                for motion in windows.values() {
-                    for s in Some(motion.ring).into_iter().chain(motion.title) {
-                        crate::companion_presentation::apply(
-                            tx,
-                            s,
-                            crate::companion_presentation::Transform::normal(motion.frame),
-                            1.0,
-                        );
-                    }
-                }
-                (api.commit)(tx, 0);
-                CFRelease(tx);
-            }
-        }
         for motion in windows.values_mut() {
             motion.order_dirty = true;
         }
     }
     drop(windows);
     wake();
-}
-
-/// Main/AppKit hide requests during overview must not tear down the bounded
-/// server fade or its retained suppressed registry. Destruction still removes it.
-pub(crate) fn retained_for_overview(owner: u32, ring: u32) -> bool {
-    WINDOWS
-        .lock()
-        .unwrap()
-        .get(&owner)
-        .is_some_and(|m| m.ring.id == ring)
-}
-
-pub(crate) fn overview_fading() -> bool {
-    OVERVIEW_FADE.lock().unwrap().is_some()
-}
-
-unsafe fn overview_tick() -> bool {
-    let Some(start) = *OVERVIEW_FADE.lock().unwrap() else {
-        return false;
-    };
-    let mut windows = WINDOWS.lock().unwrap();
-    if !crate::mission_control::active() || *OVERVIEW_FADE.lock().unwrap() != Some(start) {
-        return false;
-    }
-    let Some(api) = api() else {
-        *OVERVIEW_FADE.lock().unwrap() = None;
-        return false;
-    };
-    let tx = (api.create)(SLSMainConnectionID());
-    if tx.is_null() {
-        if start.elapsed() >= crate::companion_presentation::FADE_DURATION {
-            for motion in windows.values() {
-                for s in Some(motion.ring).into_iter().chain(motion.title) {
-                    crate::native::SLSOrderWindow(SLSMainConnectionID(), s.id, 0, 0);
-                }
-            }
-            *OVERVIEW_FADE.lock().unwrap() = None;
-            crate::mission_control::fade_finished();
-            return false;
-        }
-        return true;
-    }
-    let elapsed = start.elapsed();
-    let finished = elapsed >= crate::companion_presentation::FADE_DURATION || windows.is_empty();
-    let alpha = crate::companion_presentation::fade_alpha(elapsed);
-    for (&owner, motion) in windows.iter_mut() {
-        let pose = if !finished {
-            crate::window_events::live_bounds(owner)
-                .zip(crate::companion_presentation::owner_transform(owner))
-                .filter(|(frame, _)| translation_only(motion.frame, *frame))
-        } else {
-            None
-        };
-        if let Some((frame, transform)) = pose {
-            OVERVIEW_SAMPLES.fetch_add(1, Ordering::Relaxed);
-            if transform != crate::companion_presentation::Transform::normal(frame) {
-                OVERVIEW_TRANSFORMED.fetch_add(1, Ordering::Relaxed);
-            }
-            if PROBE_MODE.load(Ordering::Relaxed) != 0 {
-                PROBE_SAMPLES.fetch_add(1, Ordering::Relaxed);
-            }
-            for s in Some(motion.ring).into_iter().chain(motion.title) {
-                (api.move_window)(tx, s.id, NSPoint::new(frame.x + s.dx, frame.y + s.dy));
-                crate::companion_presentation::apply(tx, s, transform, alpha);
-            }
-            if (motion.frame.x - frame.x).abs() > 0.01 || (motion.frame.y - frame.y).abs() > 0.01 {
-                motion.frame = frame;
-                motion.moved = true;
-            }
-            motion.observed = frame;
-        } else {
-            for s in Some(motion.ring).into_iter().chain(motion.title) {
-                (api.order)(tx, s.id, 0, 0);
-                crate::companion_presentation::apply(
-                    tx,
-                    s,
-                    crate::companion_presentation::Transform::normal(motion.frame),
-                    0.0,
-                );
-            }
-        }
-    }
-    (api.commit)(tx, 0);
-    CFRelease(tx);
-    if finished {
-        *OVERVIEW_FADE.lock().unwrap() = None;
-        crate::mission_control::fade_finished();
-        eprintln!(
-            "i3osx: overview entry fade complete; samples={} transformed-samples={}; tracking paused",
-            OVERVIEW_SAMPLES.load(Ordering::Relaxed),
-            OVERVIEW_TRANSFORMED.load(Ordering::Relaxed)
-        );
-    }
-    !finished
 }
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -387,22 +261,9 @@ fn start_worker() {
                     let started = Instant::now();
                     let generation = *WAKE.0.lock().unwrap();
                     if crate::mission_control::active() {
-                        let fading = overview_tick();
                         let guard = WAKE.0.lock().unwrap();
                         if *guard == generation {
-                            if fading {
-                                drop(
-                                    WAKE.1
-                                        .wait_timeout(
-                                            guard,
-                                            crate::companion_presentation::FADE_INTERVAL
-                                                .saturating_sub(started.elapsed()),
-                                        )
-                                        .unwrap(),
-                                );
-                            } else {
-                                drop(WAKE.1.wait(guard).unwrap());
-                            }
+                            drop(WAKE.1.wait(guard).unwrap());
                         }
                         continue;
                     }
@@ -566,9 +427,6 @@ pub(crate) fn remove(owner: u32, ring: u32) -> Option<Frame> {
     let mut windows = WINDOWS.lock().unwrap();
     if windows.get(&owner).is_some_and(|m| m.ring.id == ring) {
         let motion = windows.remove(&owner).unwrap();
-        unsafe {
-            reset_removed_presentation(&motion);
-        }
         return motion.moved.then_some(motion.frame);
     }
     None
@@ -576,33 +434,7 @@ pub(crate) fn remove(owner: u32, ring: u32) -> Option<Frame> {
 
 pub(crate) fn suspend(owner: u32) {
     if let Ok(mut windows) = WINDOWS.try_lock() {
-        if let Some(motion) = windows.remove(&owner) {
-            unsafe {
-                reset_removed_presentation(&motion);
-            }
-        }
-    }
-}
-
-unsafe fn reset_removed_presentation(motion: &Motion) {
-    if !crate::mission_control::active() {
-        return;
-    }
-    if let Some(api) = api() {
-        let tx = (api.create)(SLSMainConnectionID());
-        if !tx.is_null() {
-            for s in Some(motion.ring).into_iter().chain(motion.title) {
-                (api.order)(tx, s.id, 0, 0);
-                crate::companion_presentation::apply(
-                    tx,
-                    s,
-                    crate::companion_presentation::Transform::normal(motion.frame),
-                    1.0,
-                );
-            }
-            (api.commit)(tx, 1);
-            CFRelease(tx);
-        }
+        windows.remove(&owner);
     }
 }
 
@@ -1030,103 +862,9 @@ pub(crate) unsafe fn smoke_independent_tracking(
         }
         std::thread::sleep(Duration::from_millis(1));
     }
-    let fade_available = crate::companion_presentation::available();
-    let fade_ring = Surface {
-        dx: -2.0,
-        dy: -24.0,
-        ..ring
-    };
-    let fade_title = Surface {
-        dx: 0.0,
-        dy: -22.0,
-        ..title
-    };
-    let owner_surface = Surface {
-        id: owner,
-        dx: 0.0,
-        dy: 0.0,
-    };
-    let transform = crate::companion_presentation::probe_transform();
-    if fade_available {
-        // This is our empty probe owner, never an application window. Exercise
-        // the same fade on an inactive owner and nonzero ring/title offsets.
-        activate(None);
-        let mut windows = WINDOWS.lock().unwrap();
-        let motion = windows
-            .get_mut(&owner)
-            .ok_or("overview probe registration missing")?;
-        motion.ring = fade_ring;
-        motion.title = Some(fade_title);
-        let tx = (api.create)(SLSMainConnectionID());
-        if tx.is_null() {
-            return Err("overview probe transaction missing".into());
-        }
-        crate::companion_presentation::apply(tx, owner_surface, transform, 1.0);
-        for surface in [fade_ring, fade_title] {
-            (api.move_window)(
-                tx,
-                surface.id,
-                NSPoint::new(last.x + surface.dx, last.y + surface.dy),
-            );
-        }
-        (api.commit)(tx, 1);
-        CFRelease(tx);
-    }
     crate::mission_control::set_active(true);
     let result: Result<(), String> = (|| {
-        if fade_available {
-            let deadline = Instant::now() + Duration::from_millis(150);
-            while ![fade_ring, fade_title]
-                .iter()
-                .all(|s| crate::companion_presentation::smoke_matches(*s, transform, 0.01..=0.99))
-            {
-                if Instant::now() >= deadline {
-                    return Err("overview did not fade transformed inactive companions".into());
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            // Overview animation may only change presentation; model bounds
-            // deliberately stay fixed throughout this movement.
-            let moved = crate::companion_presentation::moved_probe_transform();
-            let tx = (api.create)(SLSMainConnectionID());
-            if tx.is_null() {
-                return Err("overview moving probe transaction missing".into());
-            }
-            crate::companion_presentation::apply(tx, owner_surface, moved, 1.0);
-            (api.commit)(tx, 1);
-            CFRelease(tx);
-            while ![fade_ring, fade_title]
-                .iter()
-                .all(|s| crate::companion_presentation::smoke_matches(*s, moved, 0.01..=0.99))
-            {
-                if Instant::now() >= deadline {
-                    return Err(format!(
-                        "fading companions did not follow the moving owner: target={moved:?} owner-direct={:?} observed={:?} ring-direct={:?} title-direct={:?} ring-public={:?} title-public={:?} fading={}",
-                        crate::window_events::live_bounds(owner),
-                        sampled_frame(owner),
-                        crate::window_events::live_bounds(ring.id),
-                        crate::window_events::live_bounds(title.id),
-                        server_bounds(ring.id),
-                        server_bounds(title.id),
-                        overview_fading()
-                    ));
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            let owner_rect = server_bounds(owner).ok_or("transformed owner snapshot missing")?;
-            for surface in [fade_ring, fade_title] {
-                let rect =
-                    server_bounds(surface.id).ok_or("transformed companion snapshot missing")?;
-                if (rect.x - owner_rect.x - surface.dx / 2.0).abs() > 1.1
-                    || (rect.y - owner_rect.y - surface.dy / 2.0).abs() > 1.1
-                {
-                    return Err(format!(
-                        "transformed public snapshot alignment diverged: owner={owner_rect:?} companion={rect:?}"
-                    ));
-                }
-            }
-        }
-        let deadline = Instant::now() + Duration::from_millis(350);
+        let deadline = Instant::now() + Duration::from_millis(250);
         while smoke_ranks(owner, ring.id, title.id)[..2]
             .iter()
             .any(Option::is_some)
@@ -1151,51 +889,14 @@ pub(crate) unsafe fn smoke_independent_tracking(
         }
         Ok(())
     })();
-    if fade_available {
-        let tx = (api.create)(SLSMainConnectionID());
-        if !tx.is_null() {
-            crate::companion_presentation::apply(
-                tx,
-                owner_surface,
-                crate::companion_presentation::Transform::normal(last),
-                1.0,
-            );
-            (api.commit)(tx, 1);
-            CFRelease(tx);
-        }
-    }
     crate::mission_control::set_active(false);
     result?;
-    activate(Some(owner));
     let deadline = Instant::now() + Duration::from_millis(250);
     while !smoke_order(owner, ring.id, title.id) {
         if Instant::now() >= deadline {
             return Err("Mission Control exit did not restore companions".into());
         }
         std::thread::sleep(Duration::from_millis(1));
-    }
-    if fade_available {
-        let identity = crate::companion_presentation::Transform::normal(last);
-        if ![fade_ring, fade_title]
-            .iter()
-            .all(|s| crate::companion_presentation::smoke_matches(*s, identity, 0.99..=1.0))
-        {
-            return Err("overview exit did not restore companion transform/opacity".into());
-        }
-        // Cancelling overview before the fade deadline must not leave a timer
-        // able to hide the restored surfaces later.
-        crate::mission_control::set_active(true);
-        std::thread::sleep(Duration::from_millis(20));
-        crate::mission_control::set_active(false);
-        std::thread::sleep(Duration::from_millis(200));
-        if overview_fading()
-            || !smoke_order(owner, ring.id, title.id)
-            || ![fade_ring, fade_title]
-                .iter()
-                .all(|s| crate::companion_presentation::smoke_matches(*s, identity, 0.99..=1.0))
-        {
-            return Err("interrupted overview fade hid or dimmed restored companions".into());
-        }
     }
     Ok(last)
 }
