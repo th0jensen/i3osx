@@ -4,34 +4,42 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified runtime: 99070cf1720b924bf8df3cd3dc07bd064def9e32
-Current verified deployment PID: 67556
+Current verified runtime: 7741154cf682bc23af3ddf85191e8d8956dc8b0c
+Current verified deployment PID: 70149
 
-Validation:
-- just check: PASS (formatting, 117 tests, debug build, release build).
-- Renderer preflight: PASS (offscreen rendering, direct server movement,
-  AppKit origin reconciliation and independent tracking/ordering, using only
-  probe-owned panels; signed staging artifact verified before cutover).
-- just install: PASS (signed staging artifact, hidden renderer/selector preflight,
-  atomic replacement, stable installed process path and startup survival check).
-- just smoke: PASS (signature, Accessibility, config/state parsing, AX inventory,
-  offscreen title rendering, 32 move/resize steps on its own hidden companions,
-  64 worker-thread server transactions checked against both panel positions,
-  return to the original AppKit cached position, 16 moves and owner raises with
-  main blocked while inline notifications and the idle tracker restore hierarchy,
-  inactive demotion with AppKit settlement, hidden pointer-focus color handoff,
-  preference ownership, running process).
-- Live desktop snapshot: 1 display, 0 tiled owners, 4 floating owners.
-- Native title replacement candidates in this snapshot: 0. Unified/custom chrome
-  uses the external title fallback; no claim of universal native chrome removal.
-- Direct WindowServer bounds reads: 32/32 successful, mean 75.7 microseconds/read.
-  This measures the read call only, not end-to-end visual drag latency.
-- Configured corner radius 0.25 matches the durable ownership journal.
-- Explicit just stop in the previous pass restored the original corner preference
-  and removed the ownership journal; the baseline preference was absent.
-- Startup recovery also restored an earlier interrupted deployment's journal.
+Current validation — Design B / safer chrome / client borders:
+- just check: PASS (formatting, 119 tests, debug and release builds).
+- just render-smoke, signed install preflight, just install and just smoke: PASS.
+- Owner-relative border/title strata for active and inactive windows; no fixed
+  elevated active layer. Top tabs 4, input guards 5, status unchanged at 502.
+- Sixteen main-blocked hierarchy cases: levels 0/3/8/19, sublevels 0/17,
+  eight inline native callbacks plus eight idle fallback cases. Both companions
+  match owner strata and stay below synthetic system UI at 101; top tabs below
+  it too, status remains above. 64 paired moves and AppKit handoff still pass.
+- Inactive order/culling, hidden pointer-focus color handoff and isolated
+  overview hide/pause/restore pass. Actual Cmd-Tab and overview remain user QA.
+- Native title coverage and corner-override application/settings removed.
+  Retired legacy settings ignored; live config cleaned, other settings retained.
+  Prior service logged corner restoration on shutdown. The global key
+  NSConvolutionOverride1 is absent, matching baseline, and its journal is absent.
+  Already-running apps may retain cached masks; no user apps restarted.
+- Dialog/alert/sheet/utility role discovery, bounded attached-window candidates,
+  application CG levels 0..19, and strict visible identity deduplication added.
+  Auxiliary/non-document preferences owners become border-only clients, excluded
+  from tiling, groups and automatic clamping/repositioning.
+- Latest snapshot: 1 display, 2 tiled windows, 1 floater, 0 border-only clients.
+  Live modal/alert/preferences/sheet coverage is therefore not yet accepted.
+- Direct WindowServer bounds reads: 32/32, mean 33.4 microseconds/read; only
+  metadata read timing, not visual drag latency.
+- Installed PID 70149 survives. Dock overview notifications registered=4/4.
+- Backup: ~/Library/Application Support/i3osx/deployment-backups/20261022-224418-qa11-design-b-clients
+- Scoped evidence: evidence/design-b-client-windows.json. Existing isolated-copy
+  execution-context limitation still applies. No real user input was automated.
 
-Latest active/inactive layering and pointer-focus pass — 99070cf:
+Historical deployment and QA observations follow. Their settings, PIDs and
+policies describe their named earlier runtime; the current section supersedes them.
+
+Previous active/inactive layering and pointer-focus pass — 99070cf:
 - The user requested high chrome, then clarified inactive decorations must sit
   directly above their own window. Active chrome is 501, above macOS dragging
   level 500; i3 status/tab bars are 502 and tab input guards 503. Deactivation
