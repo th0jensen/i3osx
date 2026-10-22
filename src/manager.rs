@@ -277,11 +277,13 @@ impl WindowManager {
         let owner = hit.and_then(|s| {
             self.floating_inventory
                 .iter()
+                .chain(self.windows.iter())
                 .find(|w| w.window_id == Some(s.window_id) && w.pid == s.owner_pid)
                 .and_then(|w| w.window_id)
         });
         crate::companion_motion::interact(owner);
         self.decorations.borrow_mut().sync_focus();
+        self.redraw_tab_focus_from_cache();
     }
 
     pub(crate) unsafe fn refresh_decorations_passive(&self) {
@@ -607,6 +609,7 @@ impl WindowManager {
             crate::events::start_decoration_tracking();
         }
         self.refresh_decorations();
+        self.redraw_tab_focus_from_cache();
     }
 
     pub(crate) unsafe fn update_decoration_drag(&mut self, cursor: (f64, f64)) {
@@ -1305,6 +1308,7 @@ impl WindowManager {
             self.native_focused = None;
             crate::companion_motion::confirm_native_focus(None);
             self.refresh_decorations();
+            self.redraw_tab_focus_from_cache();
             return false;
         };
         self.native_focused = Some(focused.key());
@@ -1317,6 +1321,7 @@ impl WindowManager {
             self.focused_is_authoritative = false;
             self.reconcile_floating_groups();
             self.refresh_decorations();
+            self.redraw_tab_focus_from_cache();
             return true;
         }
         let changed = !self.focused_is_authoritative
@@ -2686,6 +2691,25 @@ impl WindowManager {
             return;
         }
         self.refresh_decorations();
+        self.update_tab_overlays(screens, groups);
+    }
+
+    unsafe fn redraw_tab_focus_from_cache(&self) {
+        if self.paused
+            || self.space_overlay_suppressed
+            || self.fullscreen_overlay_suppressed
+            || crate::mission_control::active()
+        {
+            return;
+        }
+        let groups = build_screen_groups(&self.known_screens, &self.windows);
+        self.update_tab_overlays(&self.known_screens, &groups);
+    }
+
+    unsafe fn update_tab_overlays(&self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {
+        let presentation_owner = crate::companion_motion::presentation_owner(
+            self.native_focused.as_ref().and_then(|key| key.window_id),
+        );
         for (screen_index, screen) in screens.iter().enumerate() {
             let Some(space_id) = current_space_id(screen.display_id) else {
                 continue;
@@ -2741,6 +2765,9 @@ impl WindowManager {
             overlay.update(
                 &windows,
                 focused,
+                focused
+                    .and_then(|window| window.window_id)
+                    .is_some_and(|id| Some(id) == presentation_owner),
                 frame_with_bottom_padding(screen.frame, self.bottom_padding),
                 self.menu_bar_frames.get(screen_index).copied().flatten(),
                 split_roots,

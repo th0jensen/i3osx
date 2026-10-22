@@ -31,8 +31,10 @@ fn visible_split_representative(
         .find(|key| visible_keys.contains(key))
 }
 
-fn split_tab_style(focused: bool, active_master: bool) -> TabStyle {
-    if active_master {
+fn split_tab_style(focused: bool, active_master: bool, native_focus: bool) -> TabStyle {
+    if !native_focus {
+        TabStyle::Inactive
+    } else if active_master {
         TabStyle::FocusedInactive
     } else if focused {
         TabStyle::Active
@@ -137,6 +139,7 @@ impl TabOverlay {
         &self,
         windows: &[ManagedWindow],
         focused: Option<&ManagedWindow>,
+        native_focus: bool,
         outer: Frame,
         menu_bar_frame: Option<Frame>,
         split_roots: &[SplitNode],
@@ -217,7 +220,7 @@ impl TabOverlay {
                 .and_then(|root| visible_split_representative(root, &visible_keys))
                 == Some(window_key);
             let active_master = Some(window.key()) == active_master_key;
-            let style = split_tab_style(window.same_window(focused), active_master);
+            let style = split_tab_style(window.same_window(focused), active_master, native_focus);
             let (x, width) = top_spans[index];
             let rect = NSRect::new(NSPoint::new(x, top_y), NSSize::new(width, TAB_HEIGHT));
             let title = if is_master {
@@ -239,7 +242,7 @@ impl TabOverlay {
             let slave_spans = tab_spans(frame.size.width, &fractions);
             for (leaf_index, window) in &slave_windows {
                 let (x, width) = slave_spans[*leaf_index];
-                let style = split_tab_style(window.same_window(focused), false);
+                let style = split_tab_style(window.same_window(focused), false, native_focus);
                 let rect = NSRect::new(NSPoint::new(x, 0.0), NSSize::new(width, TAB_HEIGHT));
                 let title = decorated_tab_title(window, pending_split);
                 let tab = create_tab_button(&title, rect, style, window.manager_index);
@@ -644,14 +647,26 @@ mod tab_style_tests {
 
     #[test]
     fn focused_split_child_is_active_while_its_master_is_dim_active() {
-        assert_eq!(split_tab_style(true, false), TabStyle::Active);
-        assert_eq!(split_tab_style(false, true), TabStyle::FocusedInactive);
-        assert_eq!(split_tab_style(true, true), TabStyle::FocusedInactive);
+        assert_eq!(split_tab_style(true, false, true), TabStyle::Active);
+        assert_eq!(
+            split_tab_style(false, true, true),
+            TabStyle::FocusedInactive
+        );
+        assert_eq!(split_tab_style(true, true, true), TabStyle::FocusedInactive);
     }
 
     #[test]
     fn unrelated_tabs_remain_inactive() {
-        assert_eq!(split_tab_style(false, false), TabStyle::Inactive);
+        assert_eq!(split_tab_style(false, false, true), TabStyle::Inactive);
+    }
+
+    #[test]
+    fn remembered_tiled_selection_is_inactive_when_its_settings_client_has_focus() {
+        assert_eq!(split_tab_style(true, false, false), TabStyle::Inactive);
+        assert_eq!(split_tab_style(true, true, false), TabStyle::Inactive);
+        assert_eq!(split_tab_style(false, true, false), TabStyle::Inactive);
+        // Returning native focus restores styling without losing selection.
+        assert_eq!(split_tab_style(true, false, true), TabStyle::Active);
     }
 
     #[test]

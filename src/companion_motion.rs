@@ -44,7 +44,10 @@ struct Stack {
 unsafe fn owner_stack(owner: u32, level: i32) -> Option<Stack> {
     Some(Stack {
         level,
-        sublevel: (api()?.get_sublevel)(SLSMainConnectionID(), owner),
+        // Native drags can repeatedly raise the owner within its level. Give
+        // active chrome one sublevel of priority, never a higher window level.
+        sublevel: (api()?.get_sublevel)(SLSMainConnectionID(), owner)
+            .saturating_add(i32::from(is_active(owner))),
     })
 }
 
@@ -178,6 +181,16 @@ unsafe fn rest_owner(owner: u32, motion: &mut Motion, refresh: bool) {
 
 pub(crate) fn is_active(owner: u32) -> bool {
     owner != 0 && ACTIVE_OWNER.load(Ordering::Acquire) == owner
+}
+
+pub(crate) fn presentation_owner(native_owner: Option<u32>) -> Option<u32> {
+    if INTERACTION_OWNER.load(Ordering::Acquire) != u32::MAX
+        || AWAITING_NATIVE_FOCUS.load(Ordering::Acquire)
+    {
+        Some(ACTIVE_OWNER.load(Ordering::Acquire)).filter(|owner| *owner != 0)
+    } else {
+        native_owner
+    }
 }
 
 pub(crate) unsafe fn mission_control_changed(hidden: bool) {
@@ -567,8 +580,8 @@ unsafe fn transact(
         }
     }
     if let Some((owner, border_visible, stack)) = order {
-        // Match owner strata for active and inactive windows. Never raise
-        // decoration surfaces into a band above system switcher/overview UI.
+        // Stay at the owner's window level. Active chrome gets one sublevel
+        // of priority; resting chrome matches its owner exactly.
         for surface in Some(ring).into_iter().chain(title) {
             (api.set_level)(transaction, surface.id, stack.level);
             (api.set_sublevel)(transaction, surface.id, stack.sublevel);
@@ -738,7 +751,7 @@ pub(crate) unsafe fn smoke_independent_tracking(
         loop {
             let matches_stack = [ring, title].iter().all(|s| {
                 server_state(s.id).is_some_and(|(_, l)| l == level)
-                    && (api.get_sublevel)(SLSMainConnectionID(), s.id) == sublevel
+                    && (api.get_sublevel)(SLSMainConnectionID(), s.id) == sublevel + 1
             });
             if smoke_position(frame, ring, title).is_ok()
                 && smoke_order(owner, ring.id, title.id)
@@ -950,18 +963,22 @@ mod tests {
     #[test]
     fn pointer_focus_survives_drag_and_mouse_up_until_fresh_native_confirmation() {
         confirm_native_focus(Some(7));
+        assert_eq!(presentation_owner(Some(7)), Some(7));
         interact(Some(9));
+        assert_eq!(presentation_owner(Some(7)), Some(9));
         focus(Some(10));
         assert!(is_active(9));
         assert!(!is_active(10));
         release_interaction();
         assert!(is_active(9));
+        assert_eq!(presentation_owner(Some(7)), Some(9));
         focus(Some(7)); // queued paint with the old cached native focus
         assert!(is_active(9));
         release_interaction(); // a second release timer must not reset it
         assert!(is_active(9));
         confirm_native_focus(Some(10));
         assert!(is_active(10));
+        assert_eq!(presentation_owner(Some(10)), Some(10));
         focus(None);
         assert!(!is_active(10));
     }
