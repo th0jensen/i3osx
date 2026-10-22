@@ -99,9 +99,14 @@ Installation hardening during this work:
 - Corrected the Objective-C owner-ordering selector and added a preflight selector
   check. The startup exception in older log history preceded the verified build.
 
-User QA pending:
+User visual QA confirmed — build b6eaa80, 2026-10-22:
+- Slow movement was already essentially flawless before this build.
+- After direct companion transactions, the user reports rapid-drag jiggling is
+  gone. Rapid translation passes the user's visual QA on this live desktop.
+
+Other user QA pending:
 - Visual corner result after reopening apps; app/OS masks can differ.
-- Perceived drag latency, overlapping-app stacking, native toolbar usability,
+- Overlapping-app stacking, native toolbar usability,
   floating tab grouping, minimize/restore, Spaces/fullscreen and display changes.
 - No clicks, simulated drags of user windows, app restarts, or screenshots were
   used for smoke QA. Movement probes operate only on their own panels, either
