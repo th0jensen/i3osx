@@ -1,0 +1,147 @@
+just check
+cargo fmt --all -- --check
+cargo test --locked
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.07s
+     Running unittests src/main.rs (target/debug/deps/i3osx-859503695efc6fb3)
+
+running 124 tests
+test companion_motion::tests::translations_allow_large_reversals_but_resizes_require_appkit ... ok
+test config::config_tests::invalid_decoration_dimensions_cannot_create_unbounded_panels ... ok
+test config::config_tests::overlap_stays_inside_the_border ... ok
+test config::config_tests::default_rules_manage_the_steam_helper_accessory_app ... ok
+test config::state_file_tests::legacy_split_roots_deserialize_without_split_forests ... ok
+test companion_motion::tests::stale_panel_removal_preserves_its_replacement_and_last_server_frame ... ok
+test companion_motion::tests::pointer_focus_survives_drag_and_mouse_up_until_fresh_native_confirmation ... ok
+test config::state_file_tests::state_fields_default_cleanly ... ok
+test corners::tests::journal_preserves_absence_and_original_bytes_even_if_already_square ... ok
+test config::state_file_tests::split_forests_round_trip_multiple_trees_per_screen ... ok
+test config::state_file_tests::missing_state_is_created_with_defaults ... ok
+test corners::tests::restore_never_overwrites_an_external_edit_or_deletion ... ok
+test decoration::tests::border_overlap_covers_the_antialiased_seam_without_extra_screen_gap ... ok
+test decoration::tests::clamp_reserves_caption_and_border_on_negative_origin_display ... ok
+test decoration::tests::cancellation_invalidates_a_dequeued_gesture_and_its_final_release_write ... ok
+test decoration::tests::default_border_stays_outside_client_through_move_and_resize ... ok
+test config::config_tests::existing_configs_enable_decorations_without_opt_in_to_global_preferences ... ok
+test decoration::tests::external_heading_stays_outside_native_chrome_and_border_only_has_no_heading ... ok
+test decoration::tests::live_tracking_preserves_caption_offset_while_owner_moves_and_resizes ... ok
+test decoration::tests::gesture_targets_use_current_pointer_without_integrating_old_samples ... ok
+test decoration::tests::tab_hit_testing_clamps_edges_to_stable_member_indices ... ok
+test decoration::tests::decoration_rules_override_in_order_without_changing_layout_membership ... ok
+test config::config_tests::retired_design_c_settings_cannot_enable_replacement_or_corner_override ... ok
+test events::immediate_manager_tests::immediate_callback_defers_when_manager_is_already_borrowed ... ok
+test events::space_change_event_tests::event_rechecks_stop_after_success_or_attempt_limit ... ok
+test config::config_tests::square_client_corners_require_separate_explicit_opt_in ... ok
+test events::space_change_event_tests::first_fallback_does_not_despawn_a_pending_fullscreen_return ... ok
+test events::space_change_event_tests::event_rechecks_cover_the_gap_between_fallback_timers ... ok
+test events::space_change_event_tests::focus_events_trigger_fast_space_change_rechecks ... ok
+test events::space_change_event_tests::screen_parameter_changes_remain_pending_until_consumed ... ok
+test events::space_change_event_tests::topology_settlement_requires_consecutive_equivalent_samples ... ok
+test layout::split_insertion_tests::bottom_padding_reserves_space_without_moving_the_tab_bar ... ok
+test layout::split_insertion_tests::divider_drag_updates_only_the_captured_adjacent_weights ... ok
+test layout::split_insertion_tests::closing_the_penultimate_split_window_untangles_the_root ... ok
+test layout::split_insertion_tests::base_sequence_keeps_one_master_per_independent_tree ... ok
+test layout::split_insertion_tests::entering_a_non_master_member_preserves_the_existing_split ... ok
+test layout::split_insertion_tests::adds_a_window_relative_to_a_leaf_inside_an_existing_split ... ok
+test layout::split_insertion_tests::every_active_split_reserves_the_slave_tab_row ... ok
+test layout::split_insertion_tests::excessive_bottom_padding_preserves_minimum_managed_height ... ok
+test config::state_file_tests::non_utf8_state_is_backed_up_and_recreated ... ok
+test layout::split_insertion_tests::forest_helpers_combine_keys_and_find_each_independent_tree ... ok
+test layout::split_insertion_tests::focus_sequence_expands_each_independent_tree_at_its_master ... ok
+test layout::split_insertion_tests::moves_an_existing_split_beside_an_outside_anchor ... ok
+test layout::split_insertion_tests::moves_a_nested_subtree_relative_to_the_active_anchor ... ok
+test layout::split_insertion_tests::inactive_split_members_receive_no_layout_placements ... ok
+test layout::split_insertion_tests::nested_divider_capture_respects_its_local_segment ... ok
+test layout::split_insertion_tests::pending_split_shows_orientation_prefix_on_first_render ... ok
+test layout::split_insertion_tests::split_restack_only_orders_split_windows_and_keeps_focus_on_top ... ok
+test layout::split_insertion_tests::splitting_a_weighted_pane_preserves_its_parent_width ... ok
+test layout::split_insertion_tests::unrelated_new_split_is_appended_as_an_independent_tree ... ok
+test manager::manager_state_tests::automated_frame_transition_completes_only_at_the_observed_target ... ok
+test layout::split_insertion_tests::weighted_vertical_layout_and_slave_tabs_share_the_same_boundaries ... ok
+test manager::manager_state_tests::direct_window_drag_refreshes_immediately_after_release ... ok
+test manager::manager_state_tests::completely_missing_split_root_preserves_the_existing_overlay ... ok
+test manager::manager_state_tests::explicit_window_destruction_only_removes_its_own_split_tree ... ok
+test config::state_file_tests::corrupt_state_is_backed_up_and_recreated ... ok
+test manager::manager_state_tests::frame_enforcement_retries_back_off_and_span_slow_app_launches ... ok
+test manager::manager_state_tests::early_finish_waits_until_destination_is_ready ... ok
+test manager::manager_state_tests::managed_destination_can_finish_fullscreen_space_change_early ... ok
+test manager::manager_state_tests::inactive_tab_keeps_its_slot_when_active_tabs_are_reordered ... ok
+test manager::manager_state_tests::missing_ax_focus_uses_history_only_for_internal_layout_selection ... ok
+test manager::manager_state_tests::observed_split_focus_wins_over_stale_space_history ... ok
+test manager::manager_state_tests::mission_control_drag_waits_for_native_settlement_after_release ... ok
+test manager::manager_state_tests::ordinary_wholesale_discovery_churn_never_clears_split_trees ... ok
+test manager::manager_state_tests::overlay_policy_preserves_the_panel_during_space_and_fullscreen_settle ... ok
+test manager::manager_state_tests::ordinary_window_changes_keep_the_current_space_split_tree ... ok
+test manager::manager_state_tests::persisted_restore_requires_a_complete_split_not_one_matching_leaf ... ok
+test manager::manager_state_tests::pid_only_focus_inference_never_owns_native_focus ... ok
+test manager::manager_state_tests::returning_to_a_space_restores_its_split_tree_before_reconciliation ... ok
+test manager::manager_state_tests::same_app_different_window_can_finish_fullscreen_space_change_early ... ok
+test manager::manager_state_tests::same_space_overlap_does_not_restore_an_older_exact_snapshot ... ok
+test manager::manager_state_tests::stalled_automated_frame_target_is_retained_until_a_new_enforcement_pass ... ok
+test manager::manager_state_tests::tabbed_window_handoff_uses_native_identity_not_title ... ok
+test manager::manager_state_tests::transient_window_churn_never_triggers_space_focus_restoration ... ok
+test mission_control::tests::dock_modes_suppress_until_explicit_exit ... ok
+test manager::manager_state_tests::unconfirmed_cmd_tab_focus_updates_selection_without_owning_native_focus ... ok
+test model::title_normalization_tests::browser_suffix_is_removed_without_erasing_a_concise_title ... ok
+test model::title_normalization_tests::non_browser_titles_use_the_same_generic_prefix_rules ... ok
+test model::window_identity_tests::native_window_key_identity_ignores_title_changes ... ok
+test model::title_normalization_tests::terminal_titles_use_the_same_application_prefix_and_suffix_reduction ... ok
+test model::title_normalization_tests::normalized_titles_are_bounded_and_unicode_safe ... ok
+test model::window_identity_tests::stable_ax_window_identity_survives_title_and_cg_id_changes ... ok
+test native::application_exclusion_tests::dialogs_alerts_sheets_and_utilities_are_border_clients_while_menus_are_excluded ... ok
+test native::application_exclusion_tests::apps_without_document_metadata_keep_their_standard_windows ... ok
+test native::application_exclusion_tests::display_only_indicators_are_excluded_without_excluding_settings_or_about_dialogs ... ok
+test model::title_normalization_tests::browser_title_uses_stable_site_name_with_a_generic_application_prefix ... ok
+test native::application_exclusion_tests::document_apps_exclude_non_document_preferences_and_picker_windows ... ok
+test native::application_exclusion_tests::explicit_manage_rule_opts_in_other_accessory_apps ... ok
+test native::application_exclusion_tests::ignored_apps_are_floating_owners_rather_than_discarded ... ok
+test native::application_exclusion_tests::ignore_and_floating_rules_opt_in_accessory_tracking ... ok
+test native::application_exclusion_tests::steam_helper_is_a_built_in_manageable_accessory ... ok
+test native::application_exclusion_tests::steam_helper_passes_the_accessory_policy_gate_by_default ... ok
+test native::application_exclusion_tests::terminal_is_also_present_in_default_ignore_rules ... ok
+test native::application_exclusion_tests::user_ignore_rule_still_wins_for_steam_helper_windows ... ok
+test native::frame_update_tests::applies_meaningful_frame_differences ... ok
+test native::frame_update_tests::ignores_accumulated_subpixel_differences_per_component ... ok
+test native::frame_update_tests::ignores_subpixel_frame_differences ... ok
+test native::frame_update_tests::managed_geometry_write_guard_tracks_nested_writes ... ok
+test native::frame_update_tests::moving_precedes_growing_to_avoid_native_size_clamping ... ok
+test native::frame_update_tests::shrinking_precedes_moving_to_avoid_native_position_clamping ... ok
+test native::on_screen_window_tests::exact_frame_beats_a_stale_title_match ... ok
+test native::on_screen_window_tests::matches_a_visible_window_by_pid_and_frame ... ok
+test native::on_screen_window_tests::multiple_pid_snapshots_still_require_frame_match ... ok
+test native::overlay_collection_behavior_tests::spacebar_is_replicated_without_joining_fullscreen_spaces ... ok
+test native::on_screen_window_tests::single_pid_snapshot_is_unambiguous_during_animation ... ok
+test native::overlay_collection_behavior_tests::tab_bar_stays_local_to_its_native_space ... ok
+test overlay::tab_style_tests::active_border_uses_the_uniform_i3_focused_color ... ok
+test overlay::tab_style_tests::first_visible_split_leaf_represents_a_temporarily_missing_master ... ok
+test overlay::tab_style_tests::focused_split_child_is_active_while_its_master_is_dim_active ... ok
+test overlay::tab_style_tests::remembered_tiled_selection_is_inactive_when_its_settings_client_has_focus ... ok
+test overlay::tab_style_tests::tab_spans_share_exact_boundaries_and_fill_the_row ... ok
+test overlay::tab_style_tests::unrelated_tabs_remain_inactive ... ok
+test spacebar::tests::disconnected_display_panels_are_not_retained ... ok
+test spacebar::tests::battery_percentage_uses_design_capacity_mah ... ok
+test spacebar::tests::malformed_lines_are_ignored ... ok
+test spacebar::tests::parses_quoted_commands_and_forces_all_displays ... ok
+test spacebar::tests::preserves_i3_style_status_and_workspace_commands ... ok
+test spacebar::tests::right_status_spacing_remains_separated_but_compact ... ok
+test spacebar::tests::rust_status_snapshot_matches_the_embedded_c_layout ... ok
+test spacebar::tests::reads_bottom_padding_from_spacebar_position_and_height ... ok
+test spacebar::tests::status_modules_stay_inside_the_current_display_width ... ok
+test spacebar::tests::status_refresh_is_anchored_to_five_second_wall_clock_boundaries ... ok
+test spacebar::tests::text_baselines_are_aligned_without_moving_module_frames ... ok
+test spacebar::tests::top_spacebar_does_not_reserve_bottom_padding ... ok
+
+test result: ok. 124 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+cargo build --locked
+    Finished `dev` profile [unoptimized + debuginfo] target(s) in 0.02s
+cargo build --release --locked
+    Finished `release` profile [optimized] target(s) in 0.03s
+
+just smoke
+/Users/thomas/Library/Application Support/i3osx/i3osx: valid on disk
+/Users/thomas/Library/Application Support/i3osx/i3osx: satisfies its Designated Requirement
+smoke: accessibility=granted displays=1 tiled=1 floating=4 design=B border-only-clients=1 offscreen-title=rendered hidden-companion-geometry=passed transparent-server-transactions=64/64 cached-repaint-no-rewind=8/8 focus-colors=9/9 layer-hierarchy=16/16 inline=8 idle=8 main-loop=blocked inactive-culling=passed mission-control-hide-pause-restore=passed
+smoke: Design B native controls; global client corner radius=0.5 journal=verified; apps need reopening
+smoke: motion-read-us direct=[n=32 p50=60.3 p95=170.3 max=2369.0] public-snapshot=[n=32 p50=332.0 p95=701.9 max=820.0] scope=read-only-not-visual
+smoke: direct-window-bounds=32/32 mean-read-us=28.7
+smoke: LaunchAgent pid 86079 remains running from the installed path

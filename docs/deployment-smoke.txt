@@ -7,6 +7,25 @@ LaunchAgent: com.th0jensen.i3osx
 Current verified runtime: 6944e1010112d296914a042376a99245ee1ab8d1
 Current verified deployment PID: 86079
 
+Review verification — 23 October 2026, runtime unchanged:
+- Local source review identified F1: missing end-to-end drag measurement;
+  F2: floating-title events trigger full discovery; F3: excess idle wakeups
+  and shared periodic snapshots; F4: direct-read fallback has no cadence
+  backoff; F5: managed AX write/toggle failures are not surfaced.
+  Evidence/excerpts: evidence/review-2026-10-23.json.
+- just check and installed just smoke PASS; 124 tests and both builds.
+  Existing signed PID 86079 retained. No deployment or user-window operation.
+  1 display, 1 tiled, 4 floating, 1 border-only client. Radius 0.5/journal match.
+- Metadata calls, 32/path: direct bounds/level p50 60.3 us, p95 170.3,
+  max 2369.0; public snapshot p50 332.0 us, p95 701.9, max 820.0.
+  Separate bounds mean 28.7 us. Fixed-order opportunistic sample; not
+  controlled load or visual timing. Direct outlier exceeds the 1 ms budget;
+  it does not establish the cause of the residual drag gap or fallback use.
+- Raw output: evidence/review-2026-10-23-checks.txt. Native drag, actual
+  Ghostty popup exclusion, rapid focus and broader app/display QA stay open.
+- Rewrote the review around request/evidence/assessment; original report
+  unchanged and linked, rather than embedded again. Fixed stale README/QA.
+
 Current Mission Control rollback — 6944e10:
 - User reported that the entry follow/fade experiment did not work and asked
   for a revert. Reverted 40945e4; source is identical to pre-experiment b88f726.

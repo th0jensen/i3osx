@@ -10,7 +10,7 @@
     "status_bar_unchanged": 502,
     "design": "Design B external title and borders with native controls; C title coverage remains removed. New explicit square_client_corners opt-in defaults false, enabled here by user authorization, applies global client radius 0.5 at app launch.",
     "clients": "Window/dialog/alert/sheet/utility roles; bounded AXWindows/AXSheets/direct-window-children discovery; visible distinct CG IDs; app layers 0..19. Auxiliary and non-document preferences owners excluded from tiling/grouping/clamping.",
-    "retained": "Serialized inline/worker motion, pointer-focus handoff, inactive culling, Mission Control hide/pause/restore.",
+    "retained": "Serialized inline/worker motion, pointer-focus handoff, inactive culling, Mission Control hide/pause/restore. Per-owner fast-path culling only: shared snapshots/timers remain; floating-title events currently request full discovery (review F2/F3).",
     "indicator_filter": "Known cursor-accessory service is ineligible. Native close/default/cancel controls must be actual AXUIElements; otherwise actionable descendants or standard title/movement also require writable AXMain/AXFocused or modal status. Nonactivating HUD action buttons are insufficient; no size threshold increase or localized title filter.",
     "auxiliary_focus": "Prefer focused control ancestry/window before AXFocusedWindow/AXMainWindow; canonicalize to discovered identity. Observe focused-control changes and repaint cached chrome without full discovery.",
     "shared_presentation_focus": "Retain tiled selection for layout, but style top tabs and floating borders using one pointer/native presentation owner. Cached tab repaint runs on pointer-down and auxiliary focus events without client discovery or movement.",
@@ -28,7 +28,7 @@
     }
   },
   "validation": {
-    "checks": "just check: 124 tests, formatting, debug/release builds; signed render preflight, just install and installed just smoke passed after rollback.",
+    "checks": "23 October: just check (124 tests, formatting, debug/release builds) and installed just smoke passed. Existing signed PID 86079 retained; no runtime change or deployment.",
     "movement": "64 paired moves/AppKit handoff; 16 main-blocked inline/idle cases through owner levels 0/3/8/19 and sublevels 0/17. Both active companions must match owner level and use sublevel + 1; both below synthetic system UI at 101.",
     "hierarchy": "Simulated system window at 101 above both companions and top tabs; simulated status remains 502. Inactive relative ordering, sampling suspension and isolated overview hide/pause/restore pass.",
     "corner_restore": "Global radius 0.5 and original-absence journal verified; user subsequently confirmed square corners. No user app was restarted by automation.",
@@ -42,7 +42,7 @@
     "bounds_reads": {
       "success": 32,
       "total": 32,
-      "mean_microseconds": 52.1,
+      "mean_microseconds": 28.7,
       "scope": "read-call timing, not visual drag latency"
     },
     "focus_probe": "Nine hidden RGB/title-state phases include pointer release, auxiliary focus gain/loss, application deactivation while pointer ownership is held, stale cached focus after deactivation and fresh native confirmation. No visible auxiliary title.",
@@ -52,16 +52,16 @@
     "gesture_regressions": "Large pointer reversals use the current pointer against the initial anchor; resizing respects minima. Cancellation reaches a dequeued final-release request through retained gesture identity.",
     "cursor_followup": "See cursor-accessory-followup.json and cursor-service-rea.json. Passive AX sample validates ordinary Browser/System Settings eligibility; the actual live Caps Lock popup was absent. No end-to-end popup-fix claim.",
     "motion_reads_us": {
-      "scope": "32 read-only existing-owner calls per path; not visual drag latency",
+      "scope": "23 October, 32 read-only existing-owner calls per path in fixed order; small opportunistic sample, not controlled load or visual latency",
       "direct": {
-        "p50": 64.2,
-        "p95": 137.5,
-        "max": 147.9
+        "p50": 60.3,
+        "p95": 170.3,
+        "max": 2369.0
       },
       "public_snapshot": {
-        "p50": 329.0,
-        "p95": 662.4,
-        "max": 2654.2
+        "p50": 332.0,
+        "p95": 701.9,
+        "max": 820.0
       }
     },
     "independent_oracle": "Probe surface bounds and level assertions explicitly use public server snapshots, independently of optimized production read path."
@@ -83,5 +83,7 @@
     "caps_lock": "User identifies Ghostty as popup host. Current tightened eligibility/service filter awaits visual acceptance; popup was not captured during passive AX sampling.",
     "corners": "User: It now has square corners. Native controls retained; broader app coverage untested.",
     "mission_control": "The Mission Control entry fade/follow experiment was rejected in live user QA and reverted. Decorations hide immediately and tracking pauses during the overview again. The P1 drag-tracking revision, Design B native controls, cursor filter and square-client-corner option remain intact."
-  }
+  },
+  "reviewed_date": "2026-10-23",
+  "review_record": "review-2026-10-23.json"
 }

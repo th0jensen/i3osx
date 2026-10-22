@@ -8,7 +8,7 @@ A native Rust macOS experiment that recreates the look and navigation feel of i3
 - Fullscreen AX windows are ignored, and overlays do not opt into fullscreen spaces.
 - Multiple monitors are handled as isolated tabbed stacks, with one tab strip per monitor/space. Visible Space split trees are cached independently and restored before window reconciliation.
 - The tab strip uses `NSScreen.visibleFrame` for normal layout and observes on-screen `SystemUIServer` menu-bar windows from mouse and workspace events, keeping the strip displaced until the auto-hidden menu bar is actually gone.
-- `ignore` rules skip tiling and start eligible app windows as decorated floaters, including Finder, Terminal and System Settings. Floating windows stay outside screen-level tabs. Sheets, utility/toast windows and native fullscreen remain excluded.
+- `ignore` rules skip tiling and start eligible app windows as decorated floaters, including Finder, Terminal and System Settings. Floating windows stay outside screen-level tabs. Eligible distinct dialogs, sheets and utility windows receive border-only decorations; display-only indicators and native fullscreen remain excluded.
 - Configurable window rules live at `~/Library/Application Support/i3osx/config.toml`; runtime state is persisted at `~/Library/Application Support/i3osx/state.json`.
 - Spacebar is vendored and embedded directly in i3osx. It continues to read `~/.config/spacebar/spacebarrc`, always renders on all displays, and its bottom-positioned `height` automatically becomes the managed-window bottom padding. The vendored renderer adds i3status-style CPU temperature, local-IP network, battery, and load-average modules.
 - Split/tab/floating state is saved and restored across restarts. If monitors disappear, split roots from missing displays are merged into the remaining active display instead of being discarded.
@@ -120,9 +120,9 @@ Accessibility permission is required because macOS only allows window enumeratio
 
 ## Window decorations
 
-Floating windows retain an i3 title strip and focus border. Plain native titlebars are replaced in place when their AX geometry establishes a separate title area; unified toolbars use an external strip. `Hyper-G` joins floating windows into a tab group and `Hyper-Shift-G` detaches the focused member. Drag the active floating title to move, or right-drag to resize.
+Floating windows get an external i3 title strip and focus border; native titlebars, toolbars and controls remain intact (Design B). Eligible auxiliary clients get a border without an extra title. `Hyper-G` joins ordinary floating windows into a tab group and `Hyper-Shift-G` detaches the focused member. Drag the active floating title to move, or right-drag to resize.
 
-Decoration options, the opt-in square-corner experiment, platform limits and manual QA steps are documented in [Window decorations and QA](docs/window-decorations-qa.md). `just smoke` checks the installed identity, AX discovery, offscreen title drawing and preference journal without operating user windows.
+Decoration options, the global square-client-corner opt-in and manual QA steps are documented in [Window decorations and QA](docs/window-decorations-qa.md). The [implementation review](docs/retromac-i3-window-decorations-review.html) records request-to-evidence comparisons and outstanding issues. `just smoke` checks the installed identity, AX discovery, offscreen title drawing and preference journal without operating user windows.
 
 ## Platform limits
 

@@ -1,0 +1,208 @@
+{
+  "reviewed_at_utc": "2026-10-22T22:10:52.463689+00:00",
+  "reviewed_head": "9a01fa108c1e7800fc0378bd72de52eda76dcbdb",
+  "deployed_runtime": "6944e1010112d296914a042376a99245ee1ab8d1",
+  "source_tree": "774141615724ddd2f02347433ac664e0ee92b9fa",
+  "branch": "feature/i3-window-decorations",
+  "runtime_changed": false,
+  "method": "Local source review plus just check and just smoke. No REA, new external research, user-window manipulation or live visual drag measurement.",
+  "source_sha256": {
+    "src/companion_motion.rs": "09139d8ec3ce3ba89fdf48fa589fe336d9e21fdda42742bbcece19c67a8011a0",
+    "src/decoration.rs": "353a89117583685267d44951a9e23b88e1d94f66d00fe4646264ddcd6b5f917a",
+    "src/events.rs": "e42cbe3627e9001e41dd5b14e59da42cc738c244a6b7b640e8aa53d3cd2a200a",
+    "src/manager.rs": "38c81e6639d75b36fdd19d8bd93a3423982464eadf67d7786eadde39af6342d2",
+    "src/native.rs": "170f36a272ac203b6bda601082fdd31d1f3e9bdf97dfccc040111defc9f67824",
+    "src/mission_control.rs": "f8f9b00de5b6e519a66f6348c55c2272d345b79c7e11bb864081d49649e3c0bd",
+    "src/corners.rs": "3299e36a7b4e20685ed9675eb2294974203618491bd2d3114ab0046977042b99",
+    "justfile": "77297686240a624611ac452b1e68a141e282dc6161efcbd0fba8df2d8f59db83"
+  },
+  "findings": [
+    {
+      "id": "F1",
+      "priority": "P1",
+      "kind": "validation gap",
+      "request": "Eliminate native-chrome drag gaps, including under load.",
+      "observation": "Current synthetic movement tests allow 250 ms to settle; API read timings do not measure visible owner/companion skew. User has not accepted the current direct-read revision.",
+      "evidence": [
+        {
+          "path": "src/companion_motion.rs",
+          "line": 660,
+          "end_line": 671,
+          "excerpt": "            let deadline = std::time::Instant::now() + Duration::from_millis(250);\n            while smoke_position(frame, ring, title).is_err() {\n                if std::time::Instant::now() >= deadline {\n                    return Err(format!(\n                        \"direct companion position diverged at step {step}: ring={:?} title={:?} expected={frame:?}\",\n                        server_bounds(ring.id),\n                        server_bounds(title.id)\n                    ));\n                }\n                std::thread::sleep(Duration::from_millis(1));\n            }\n            last = frame;"
+        },
+        {
+          "path": "src/companion_motion.rs",
+          "line": 997,
+          "end_line": 1019,
+          "excerpt": "pub(crate) unsafe fn smoke_read_paths(owner: u32) -> String {\n    let mut direct = Vec::new();\n    let mut public = Vec::new();\n    for _ in 0..32 {\n        let start = Instant::now();\n        if crate::window_events::live_bounds(owner)\n            .zip(crate::window_events::live_level(owner))\n            .is_some()\n        {\n            direct.push(start.elapsed().as_secs_f64() * 1e6);\n        }\n        let start = Instant::now();\n        if public_server_state(owner).is_some() {\n            public.push(start.elapsed().as_secs_f64() * 1e6);\n        }\n    }\n    let summary = |mut values: Vec<f64>| {\n        values.sort_by(f64::total_cmp);\n        if values.is_empty() {\n            return \"unavailable\".to_string();\n        }\n        format!(\n            \"n={} p50={:.1} p95={:.1} max={:.1}\","
+        }
+      ],
+      "review": "No present proof of a gap-free drag. Add bounded callback/sample/commit and contention counters, then correlate with a user-operated rapid-drag capture under load. Do not shorten the timer again without measurements.",
+      "original_acceptance_target": "Original proposal movement matrix: p95 geometry error <= one display frame, measured with frame timestamps and video; not established."
+    },
+    {
+      "id": "F2",
+      "priority": "P2",
+      "kind": "source-confirmed unnecessary work",
+      "request": "Keep title updates while inactive geometry tracking is paused.",
+      "observation": "handle_title_changed searches self.windows only. Floating owners return false, causing the AX title callback to request refresh; normal refresh calls full inventory discovery. Refresh is deferred during a held-button drag.",
+      "evidence": [
+        {
+          "path": "src/manager.rs",
+          "line": 1223,
+          "end_line": 1239,
+          "excerpt": "    pub(crate) unsafe fn handle_title_changed(&mut self, element: AXUIElementRef) -> bool {\n        let Some(index) = self\n            .windows\n            .iter()\n            .position(|window| ax_elements_equal(window.element, element))\n        else {\n            return false;\n        };\n        let Some(raw_title) = ax_string_value(element, \"AXTitle\") else {\n            return false;\n        };\n\n        let previous_key = self.windows[index].key();\n        let application_name = running_app_name(self.windows[index].pid);\n        let title = normalize_window_title(\n            &raw_title,\n            self.windows[index].bundle_id.as_deref(),"
+        },
+        {
+          "path": "src/events.rs",
+          "line": 210,
+          "end_line": 214,
+          "excerpt": "            if title_notification && manager.handle_title_changed(element) {\n                refresh_needed = false;\n                return;\n            }\n            if destroyed_notification {"
+        },
+        {
+          "path": "src/events.rs",
+          "line": 247,
+          "end_line": 253,
+          "excerpt": "        } else if refresh_needed {\n            if focus_notification {\n                schedule_focus_reconciliation();\n            } else {\n                schedule_refresh_next_run_loop();\n            }\n        }"
+        },
+        {
+          "path": "src/manager.rs",
+          "line": 777,
+          "end_line": 779,
+          "excerpt": "        let (discovered_windows, floating_inventory) =\n            discover_window_inventory(&self.config, &self.floating_windows);\n        self.floating_inventory = floating_inventory;"
+        }
+      ],
+      "review": "Add a floating-title cache path, updating identity/persistence/group metadata as necessary and repainting without geometry handoff. Validate no discovery or motion-registration change on inactive floating-title events."
+    },
+    {
+      "id": "F3",
+      "priority": "P2",
+      "kind": "source-confirmed polling overhead",
+      "request": "Cull inactive work and reduce unnecessary load.",
+      "observation": "With an active registered owner, the follower wakes at 60 Hz when no button is held, though periodic idle checks are due at 100 ms; explicit wakes can also sample. Separately, a 500 ms timer calls passive painting, which builds a shared CG window snapshot. The Dock monitor also retains a 100 ms timer.",
+      "evidence": [
+        {
+          "path": "src/companion_motion.rs",
+          "line": 284,
+          "end_line": 300,
+          "excerpt": "                    let idle_check = last_idle_check.elapsed() >= Duration::from_millis(100);\n                    if active || was_active || idle_check || generation != last_generation {\n                        let _pool = crate::native::AutoreleasePoolGuard::new();\n                        let repair_order = idle_check\n                            || (active && last_order_repair.elapsed() >= Duration::from_millis(8));\n                        if let Some((owner, revision)) = entry {\n                            // Read at the motion cadence, but do not issue a\n                            // thousand stationary stacking transactions/second.\n                            // Movement, strata changes and order notifications\n                            // still repair stacking in the same transaction.\n                            sample_owner(owner, revision, repair_order);\n                        }\n                        if repair_order {\n                            last_order_repair = Instant::now();\n                        }\n                        if idle_check {\n                            last_idle_check = Instant::now();"
+        },
+        {
+          "path": "src/companion_motion.rs",
+          "line": 307,
+          "end_line": 323,
+          "excerpt": "                        if entry.is_none() {\n                            drop(WAKE.1.wait(guard).unwrap());\n                        } else {\n                            drop(\n                                WAKE.1\n                                    .wait_timeout(\n                                        guard,\n                                        if active {\n                                            ACTIVE_FOLLOW_PERIOD.saturating_sub(started.elapsed())\n                                        } else {\n                                            Duration::from_secs_f64(1.0 / 60.0)\n                                        },\n                                    )\n                                    .unwrap(),\n                            );\n                        }\n                    }"
+        },
+        {
+          "path": "src/manager.rs",
+          "line": 286,
+          "end_line": 302,
+          "excerpt": "    pub(crate) unsafe fn poll_decorations(&mut self) {\n        if crate::mission_control::active() {\n            return;\n        }\n        let buttons: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];\n        if buttons == 0 && self.decoration_drag.take().is_some() {\n            self.geometry_worker.end_drag();\n            crate::companion_motion::release_interaction();\n            crate::events::schedule_refresh_next_run_loop();\n        }\n        if buttons != 0 {\n            self.track_decoration_frames();\n        } else {\n            self.refresh_decorations_passive();\n        }\n    }\n"
+        },
+        {
+          "path": "src/manager.rs",
+          "line": 368,
+          "end_line": 371,
+          "excerpt": "        let snapshots = cg_window_snapshots();\n        let mut specs = Vec::new();\n        for (floating, windows) in [(true, &self.floating_inventory)] {\n            for window in windows {"
+        },
+        {
+          "path": "src/events.rs",
+          "line": 1355,
+          "end_line": 1366,
+          "excerpt": "pub(crate) unsafe fn install_safety_refresh_timer() {\n    let mission_control = ConcreteBlock::new(|_: id| unsafe {\n        crate::mission_control::poll();\n    })\n    .copy();\n    let timer: id = msg_send![class!(NSTimer), timerWithTimeInterval: 0.1_f64 repeats: YES block: &*mission_control];\n    let run_loop: id = msg_send![class!(NSRunLoop), mainRunLoop];\n    let _: () =\n        msg_send![run_loop, addTimer: timer forMode: ax_string(\"kCFRunLoopCommonModes\") as id];\n    Box::leak(Box::new(mission_control));\n    // The launchd/just stop path uses SIGTERM. Restore preferences on main rather\n    // than doing Foundation, IO, or locks inside an asynchronous signal handler."
+        }
+      ],
+      "review": "Culling is per-owner fast-path culling, not zero inactive/background work. Use next-deadline idle sleep and event/dirty-driven visibility work with a bounded fallback. Measure wakeups and CPU before/after; no GPU saving is established."
+    },
+    {
+      "id": "F4",
+      "priority": "P2",
+      "kind": "source-confirmed unbounded fallback cadence",
+      "request": "Avoid drag hitching under load and across OS/API differences.",
+      "observation": "server_state falls back to a public snapshot whenever a direct bounds/level read fails. The active loop keeps its 1 ms budget and saturates the remaining wait to zero when work exceeds that budget. There is no fallback-specific backoff.",
+      "evidence": [
+        {
+          "path": "src/companion_motion.rs",
+          "line": 963,
+          "end_line": 972,
+          "excerpt": "unsafe fn server_state(window: u32) -> Option<(Frame, i32)> {\n    if let Some(state) =\n        crate::window_events::live_bounds(window).zip(crate::window_events::live_level(window))\n    {\n        return Some(state);\n    }\n    public_server_state(window)\n}\n\nunsafe fn public_server_state(window: u32) -> Option<(Frame, i32)> {"
+        },
+        {
+          "path": "src/companion_motion.rs",
+          "line": 315,
+          "end_line": 318,
+          "excerpt": "                                            ACTIVE_FOLLOW_PERIOD.saturating_sub(started.elapsed())\n                                        } else {\n                                            Duration::from_secs_f64(1.0 / 60.0)\n                                        },"
+        }
+      ],
+      "review": "Use per-owner fallback counters and a bounded degraded cadence/retry. Test unavailable direct reads and sustained read failure. Not observed failing on this host; current timings include direct-call outliers, not proof of fallback use."
+    },
+    {
+      "id": "F5",
+      "priority": "P2",
+      "kind": "source-confirmed diagnostic gap",
+      "request": "Make managed-title dragging reliable and diagnosable.",
+      "observation": "GeometryWorker discards AX frame-write success. EnhancedUserInterfaceSuppression also discards the result of toggling/restoring the app attribute. Confirmed server following prevents optimistic chrome movement, but failed writes cannot be distinguished from delayed application response by current smoke output.",
+      "evidence": [
+        {
+          "path": "src/decoration.rs",
+          "line": 1221,
+          "end_line": 1238,
+          "excerpt": "                                let _ = set_ax_frame_during_gesture(\n                                    request.element as AXUIElementRef,\n                                    current,\n                                    request.target,\n                                );\n                            } else {\n                                let _ = set_ax_frame_from_current(\n                                    request.element as AXUIElementRef,\n                                    current,\n                                    request.target,\n                                );\n                            }\n                        } else {\n                            if request.gesture.is_some() {\n                                if let Some(current) = ax_frame(request.element as AXUIElementRef) {\n                                    let _ = set_ax_frame_during_gesture(\n                                        request.element as AXUIElementRef,\n                                        current,"
+        },
+        {
+          "path": "src/native.rs",
+          "line": 1943,
+          "end_line": 1957,
+          "excerpt": "        if ax_bool(app, \"AXEnhancedUserInterface\") != Some(true) {\n            CFRelease(app as CFTypeRef);\n            return Self { app: ptr::null() };\n        }\n        let _ = AXUIElementSetAttributeValue(\n            app,\n            ax_string(\"AXEnhancedUserInterface\"),\n            kCFBooleanFalse as CFTypeRef,\n        );\n        Self { app }\n    }\n}\n\nimpl Drop for EnhancedUserInterfaceSuppression {\n    fn drop(&mut self) {"
+        },
+        {
+          "path": "src/native.rs",
+          "line": 1956,
+          "end_line": 1973,
+          "excerpt": "impl Drop for EnhancedUserInterfaceSuppression {\n    fn drop(&mut self) {\n        if self.app.is_null() {\n            return;\n        }\n        unsafe {\n            let _ = AXUIElementSetAttributeValue(\n                self.app,\n                ax_string(\"AXEnhancedUserInterface\"),\n                kCFBooleanTrue as CFTypeRef,\n            );\n            CFRelease(self.app as CFTypeRef);\n        }\n    }\n}\n\npub(crate) unsafe fn set_ax_frame_from_current(\n    element: AXUIElementRef,"
+        }
+      ],
+      "review": "Retain write/error counts and bounded last-error diagnostics; avoid per-frame logging/retry floods. Test rejected AX writes, cancellation and suppression restoration. No live AX failure or restoration failure was reproduced in this review."
+    }
+  ],
+  "fresh_validation": {
+    "tests": 124,
+    "installed_pid": 86079,
+    "displays": 1,
+    "tiled": 1,
+    "floating": 4,
+    "border_only_clients": 1,
+    "direct_bounds_level_us": {
+      "n": 32,
+      "p50": 60.3,
+      "p95": 170.3,
+      "max": 2369.0
+    },
+    "public_snapshot_us": {
+      "n": 32,
+      "p50": 332.0,
+      "p95": 701.9,
+      "max": 820.0
+    },
+    "independent_bounds_mean_us": 28.7,
+    "scope": "Metadata read timings only. Paths sampled in fixed order; small opportunistic sample, no controlled idle/load or visual benchmark.",
+    "raw": "review-2026-10-23-checks.txt"
+  },
+  "accepted_user_qa": [
+    "Square corners confirmed by user."
+  ],
+  "open_user_qa": [
+    "Current native-drag gap under load",
+    "Ghostty cursor Caps Lock popup exclusion",
+    "Rapid Cmd-Tab and Browser/Settings focus",
+    "Actual system UI stacking and broader client/display matrix"
+  ],
+  "rejected": [
+    "Mission Control entry follow/fade; user asked for revert; runtime 6944e10 restores immediate hide/pause."
+  ],
+  "documentation_corrections": [
+    "README still described removed Design C native-title replacement and excluded sheets/utilities.",
+    "QA guide retained stale 3-floating/0-client inventory and repeated historical timing as current.",
+    "Review repeated narrative, mockups and a complete copy of the original report; replace with request/evidence/review and link the unchanged original."
+  ]
+}
