@@ -315,29 +315,29 @@ pub(crate) struct Decorations {
 
 impl Decorations {
     pub(crate) unsafe fn track_frame(&mut self, owner_id: u32, frame: Frame) {
-        let mut changed = false;
         for (key, decoration) in &mut self.windows {
             if key.window_id == Some(owner_id) {
-                changed |= decoration.follow_owner(frame);
+                decoration.follow_owner(frame);
             }
-        }
-        if changed {
-            let _: () = msg_send![class!(CATransaction), flush];
         }
     }
 
     pub(crate) unsafe fn track_live(&mut self) {
-        let mut changed = false;
         for (key, decoration) in &mut self.windows {
             if let Some(frame) = key
                 .window_id
                 .and_then(|id| crate::window_events::live_bounds(id))
             {
-                changed |= decoration.follow_owner(frame);
+                decoration.follow_owner(frame);
             }
         }
-        if changed {
-            let _: () = msg_send![class!(CATransaction), flush];
+    }
+
+    pub(crate) unsafe fn reorder_owners(&self, owners: &[u32]) {
+        for (key, decoration) in &self.windows {
+            if let Some(owner) = key.window_id.filter(|id| owners.contains(id)) {
+                decoration.order_above(owner);
+            }
         }
     }
     pub(crate) unsafe fn sync(
@@ -568,6 +568,15 @@ impl WindowDecoration {
         let _: () = msg_send![self.panel, orderOut: nil];
     }
 
+    unsafe fn order_above(&self, owner: u32) {
+        if self.border_width > 0.0 {
+            let _: () = msg_send![self.ring, orderWindow: 1_i64 relativeTo: owner as i64];
+        }
+        if self.geometry.title.is_some() {
+            let _: () = msg_send![self.panel, orderWindow: 1_i64 relativeTo: owner as i64];
+        }
+    }
+
     unsafe fn follow_owner(&mut self, frame: Frame) -> bool {
         if !decoration_frame_changed(self.owner_frame, frame) {
             return false;
@@ -575,13 +584,50 @@ impl WindowDecoration {
         let bounds = follow_geometry(self.geometry, self.owner_frame, frame);
         let resize = (frame.width - self.owner_frame.width).abs() > 0.01
             || (frame.height - self.owner_frame.height).abs() > 0.01;
-        let _: () = msg_send![self.ring, setFrame: ns_rect_from_ax_frame(bounds.outer) display: NO];
+        // Present both companions together. In particular, a layer-backed ring
+        // must not ease towards its new size while the owner's frame moves now.
+        // No AX calls, discovery or drawing of foreign windows inside this scope.
+        let _updates = CompanionFrameUpdate::new();
+        move_panel(self.ring, bounds.outer, resize);
         if let Some(title) = bounds.title {
-            let _: () = msg_send![self.panel, setFrame: ns_rect_from_ax_frame(title) display: if resize { YES } else { NO }];
+            move_panel(self.panel, title, resize);
         }
         self.geometry = bounds;
         self.owner_frame = frame;
         true
+    }
+}
+
+struct CompanionFrameUpdate {
+    _server: WindowServerUpdateGuard,
+}
+
+impl CompanionFrameUpdate {
+    unsafe fn new() -> Self {
+        let server = WindowServerUpdateGuard::new();
+        let _: () = msg_send![class!(CATransaction), begin];
+        let _: () = msg_send![class!(CATransaction), setDisableActions: YES];
+        Self { _server: server }
+    }
+}
+
+impl Drop for CompanionFrameUpdate {
+    fn drop(&mut self) {
+        unsafe {
+            let _: () = msg_send![class!(CATransaction), commit];
+            let _: () = msg_send![class!(CATransaction), flush];
+        }
+        // Re-enable WindowServer presentation only after the layer changes commit.
+    }
+}
+
+unsafe fn move_panel(panel: id, frame: Frame, resize: bool) {
+    let rect = ns_rect_from_ax_frame(frame);
+    if resize {
+        let _: () = msg_send![panel, setFrame: rect display: NO];
+    } else {
+        // Moving doesn't need AppKit's resizing/layout path or a title redraw.
+        let _: () = msg_send![panel, setFrameOrigin: rect.origin];
     }
 }
 
@@ -926,6 +972,7 @@ extern "C" fn geometry_committed(_: *mut libc::c_void) {
 
 /// Draw the actual title implementation into an offscreen bitmap. No owner frame,
 /// focus, preference, panel ordering, or on-screen input is changed by this probe.
+/// Also exercise move/resize on these hidden companion panels, never their owner.
 pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
     let spec = DecorationSpec {
         owner: owner.clone(),
@@ -934,8 +981,8 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
         replacement: None,
         focused: true,
     };
-    let bounds = geometry(owner.frame, Some(22.0), None, 2.0, 0.5, true);
-    let decoration = WindowDecoration::new(1, &spec, bounds);
+    let bounds = geometry(owner.frame, Some(22.0), None, 2.0, 0.0, true);
+    let mut decoration = WindowDecoration::new(1, &spec, bounds);
     let supports_ordering: cocoa::base::BOOL =
         msg_send![decoration.panel, respondsToSelector: sel!(orderWindow:relativeTo:)];
     if supports_ordering == NO {
@@ -958,6 +1005,37 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
         return Err(format!(
             "offscreen title did not draw an opaque background (alpha={alpha})"
         ));
+    }
+    decoration.update(&spec, bounds, 2.0, 0, false);
+    for step in 1..=32 {
+        let frame = Frame {
+            x: owner.frame.x + step as f64 * 0.5,
+            y: owner.frame.y - step as f64,
+            width: owner.frame.width + if step > 16 { 20.0 } else { 0.0 },
+            ..owner.frame
+        };
+        if !decoration.follow_owner(frame) {
+            return Err("hidden companion did not accept a changed owner frame".into());
+        }
+        let expected = geometry(frame, Some(22.0), None, 2.0, 0.0, true);
+        for (panel, frame) in [
+            (decoration.ring, expected.outer),
+            (decoration.panel, expected.title.unwrap()),
+        ] {
+            let actual: NSRect = msg_send![panel, frame];
+            let expected = ns_rect_from_ax_frame(frame);
+            if [
+                (actual.origin.x, expected.origin.x),
+                (actual.origin.y, expected.origin.y),
+                (actual.size.width, expected.size.width),
+                (actual.size.height, expected.size.height),
+            ]
+            .iter()
+            .any(|(a, b)| (a - b).abs() > 0.51)
+            {
+                return Err("hidden companion move/resize geometry diverged".into());
+            }
+        }
     }
     Ok(())
 }
@@ -1007,6 +1085,43 @@ mod tests {
         let bounds = geometry(owner, None, None, 2.0, 0.5, true);
         assert_eq!(bounds.outer.x + 2.0, owner.x + 0.5);
         assert_eq!(bounds.outer.width, 603.0);
+    }
+
+    #[test]
+    fn default_border_stays_outside_client_through_move_and_resize() {
+        let config = crate::config::DecorationConfig::default();
+        let old = Frame {
+            x: 100.0,
+            y: 200.0,
+            width: 600.0,
+            height: 400.0,
+        };
+        let new = Frame {
+            x: -99.5,
+            y: 150.0,
+            width: 700.0,
+            height: 450.0,
+        };
+        let initial = geometry(
+            old,
+            Some(22.0),
+            None,
+            config.border_width(),
+            config.border_overlap(),
+            true,
+        );
+        let bounds = follow_geometry(initial, old, new);
+        let border = config.border_width();
+        assert_eq!(bounds.outer.x + border, new.x);
+        assert_eq!(
+            bounds.outer.x + bounds.outer.width - border,
+            new.x + new.width
+        );
+        assert_eq!(bounds.outer.y + border, new.y - 22.0);
+        assert_eq!(
+            bounds.outer.y + bounds.outer.height - border,
+            new.y + new.height
+        );
     }
     #[test]
     fn replacement_does_not_add_an_external_caption_or_move_the_client() {

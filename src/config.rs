@@ -38,12 +38,12 @@ impl Default for DecorationConfig {
             floating_titlebar: true,
             title_height_points: 22.0,
             border_width_points: 2.0,
-            border_overlap_points: 0.5,
+            border_overlap_points: 0.0,
             titlebar_mode: TitlebarMode::Auto,
             // The global preference affects applications outside our decoration rules.
             // Enabling decorations alone must not opt into that experiment.
             corner_mode: CornerMode::Native,
-            corner_radius_points: 0.01,
+            corner_radius_points: 0.25,
         }
     }
 }
@@ -58,12 +58,12 @@ impl DecorationConfig {
     }
 
     pub(crate) fn border_overlap(&self) -> f64 {
-        finite_clamp(self.border_overlap_points, 0.5, 0.0, self.border_width())
+        finite_clamp(self.border_overlap_points, 0.0, 0.0, self.border_width())
     }
 
     pub(crate) fn corner_radius(&self) -> f64 {
         // Zero is AppKit's "not overridden" sentinel for this undocumented key.
-        finite_clamp(self.corner_radius_points, 0.01, 0.001, 0.5)
+        finite_clamp(self.corner_radius_points, 0.25, 0.001, 0.5)
     }
 }
 
@@ -441,7 +441,7 @@ mod config_tests {
             corner_radius_points: f64::NAN,
             ..Default::default()
         };
-        assert_eq!(config.corner_radius(), 0.01);
+        assert_eq!(config.corner_radius(), 0.25);
     }
 }
 

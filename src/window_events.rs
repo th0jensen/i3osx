@@ -6,7 +6,7 @@ use cocoa::foundation::{NSPoint, NSRect, NSSize};
 use libc::c_void;
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{LazyLock, Mutex, OnceLock};
 
 type Notify = unsafe extern "C" fn(u32, *const c_void, usize, *mut c_void);
 type Register = unsafe extern "C" fn(Notify, u32, *mut c_void) -> i32;
@@ -21,7 +21,7 @@ static API_INSTANCE: OnceLock<Option<API>> = OnceLock::new();
 static WATCHED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
 static LEAVING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static QUEUED: AtomicBool = AtomicBool::new(false);
-static REORDER: AtomicBool = AtomicBool::new(false);
+static REORDER: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub(crate) unsafe fn live_bounds(id: u32) -> Option<Frame> {
     static BOUNDS: OnceLock<Option<Bounds>> = OnceLock::new();
@@ -114,7 +114,7 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
         leaving.push(id);
     }
     if event == 808 {
-        REORDER.store(true, Ordering::Relaxed);
+        REORDER.lock().unwrap().insert(id);
     }
     if !QUEUED.swap(true, Ordering::AcqRel) {
         dispatch_async_f(dispatch_get_main_queue(), std::ptr::null_mut(), deliver);
@@ -124,8 +124,8 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
 extern "C" fn deliver(_: *mut c_void) {
     QUEUED.store(false, Ordering::Release);
     let ids = std::mem::take(&mut *LEAVING.lock().unwrap());
-    let reorder = REORDER.swap(false, Ordering::Relaxed);
+    let reorder: Vec<_> = REORDER.lock().unwrap().drain().collect();
     crate::events::with_manager(|manager| unsafe {
-        manager.window_server_decorations_changed(&ids, reorder);
+        manager.window_server_decorations_changed(&ids, &reorder);
     });
 }

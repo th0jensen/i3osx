@@ -38,7 +38,7 @@ pub(crate) unsafe fn run() -> Result<(), String> {
         })
         .count();
     println!(
-        "smoke: accessibility=granted displays={} tiled={} floating={} native-title-replacements={} offscreen-title=rendered",
+        "smoke: accessibility=granted displays={} tiled={} floating={} native-title-replacements={} offscreen-title=rendered hidden-companion-geometry=passed",
         screens.len(),
         tiled.len(),
         floating.len(),

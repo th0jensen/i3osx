@@ -4,9 +4,9 @@ Branch: `feature/i3-window-decorations`.
 
 The implementation targets design C in the [RetroMac investigation](retromac-i3-window-decorations.html): a square i3 frame with the native heading replaced where the window exposes a separate, measurable titlebar. This does not reparent another application's content. Native unified toolbars stay usable, and an external title strip is the fallback. Only floating owners receive companion frames and titles; tiled windows keep the existing screen-level tab rows without a blue client outline. macOS window shadows remain native.
 
-Floating owners now stay in a separate inventory and receive focus, geometry, title, and lifecycle observations without entering tiled placement. `ignore` means ignore for tiling: eligible ignored app windows start as floaters and retain decorations. Movable non-resizable standard windows can float too. Borders are mouse-transparent and ordered relative to their owner at normal window level. Their own shadows are disabled. Direct WindowServer bounds reads, event notifications and a common-mode 120 Hz timer while dragging keep companion surfaces attached without full window-list scans or AX frame requests on the movement path. AX remains the fallback and a 0.5-second passive reconciliation checks visibility at idle. Rendering changes only dirty geometry/style/title state. No capture permission is required.
+Floating owners now stay in a separate inventory and receive focus, geometry, title, and lifecycle observations without entering tiled placement. `ignore` means ignore for tiling: eligible ignored app windows start as floaters and retain decorations. Movable non-resizable standard windows can float too. Borders are mouse-transparent and ordered relative to their owner at normal window level. Their own shadows are disabled. Direct WindowServer bounds reads, event notifications and a common-mode 120 Hz timer while dragging keep companion surfaces attached without full window-list scans or AX frame requests on the movement path. Reorder events during dragging update only the affected owners' cached companions. Each changed border/title pair moves inside a short WindowServer update batch with implicit layer animations disabled; translation uses AppKit's origin-only path without resizing or redrawing the title. AX remains the fallback and a 0.5-second passive reconciliation checks visibility at idle. Rendering changes only dirty geometry/style/title state. No capture permission is required.
 
-Dragging a floating title moves its native owner; right-dragging the title resizes it. Geometry writes are serialized off the AppKit thread and coalesced per owner. Clicks select group members by retained window identity, not the tiled-window array index. User apps can constrain geometry; rendering follows their actual on-screen frames.
+Dragging a floating title moves its native owner; right-dragging the title resizes it. Geometry writes are serialized off the AppKit thread and coalesced per owner. Focus/title-triggered AX discovery waits until mouse release, including the interval before the first drag event. Clicks select group members by retained window identity, not the tiled-window array index. User apps can constrain geometry; rendering follows their actual on-screen frames.
 
 ## Configuration
 
@@ -18,10 +18,10 @@ enabled = true
 floating_titlebar = true
 title_height_points = 22.0
 border_width_points = 2.0
-border_overlap_points = 0.5
+border_overlap_points = 0.0
 titlebar_mode = "auto" # auto, external, replace
 corner_mode = "native" # or square_experimental
-corner_radius_points = 0.01
+corner_radius_points = 0.25
 
 [[decoration_rules]]
 bundle_id = "com.example.App"
@@ -39,7 +39,7 @@ enabled = false
 
 Rules match exact bundle ID and optional raw, case-sensitive `title_contains`. Matching fields override earlier matching fields. Decoration rules do not change layout membership. Global `enabled = false` wins over all decoration rules. Native height overrides must be measured; they cover the specified top area, including native controls. Without an override, `replace` uses the same conservative proof as `auto`: close-button geometry, validation of any exposed title element, and content below the proposed title region. Only the actual native window controls are excluded from that content check. Unknown, oversized or overlapping content trees fall back to an external strip.
 
-`square_experimental` sets the undocumented global `NSConvolutionOverride1` preference to `corner_radius_points`, default `0.01`. It is clamped to a positive value because zero means no override; actual corner rendering at these values still needs visual QA. A half-point border overlap covers the antialiased seam at the owner edge. The preference affects apps as they reopen; i3osx does not restart Finder, Dock or any user app. Running apps may retain rounded corners. Applications with custom chrome or hosted video may behave differently. Decoration exclusions do not scope this global preference.
+`square_experimental` sets the undocumented global `NSConvolutionOverride1` preference to `corner_radius_points`, default `0.25`. User QA found `0.5` effective with a visible gap and `0.01` too small to work. The intermediate `0.25` is the next experiment, not a verified minimum. Zero means no override, and small positive values may also be ineffective on some app/OS paths. The default border overlap is now zero: all two points of the outline sit outside the client edge, avoiding the previous half-point intrusion. A positive `border_overlap_points` remains an optional seam adjustment. The preference affects apps as they reopen; i3osx does not restart Finder, Dock or any user app. Running apps may retain rounded corners. Applications with custom chrome or hosted video may behave differently. Decoration exclusions do not scope this global preference.
 
 A single native AppKit tab contained entirely within a proven title area can be represented by the i3 heading. Two or more native tabs retain their native controls and use the external fallback. Replacement retains the measured native title height; this feature cannot reclaim space reserved by the application's own chrome. `i3osx --inspect-titlebars` prints geometry and tab counts, without document titles or contents, for diagnosing app-specific rules.
 
@@ -66,7 +66,7 @@ just status
 just logs
 ```
 
-`just smoke` verifies the installed signature and running executable path, parses the actual config, checks Accessibility, enumerates eligible owners and displays, renders the real title view to an offscreen bitmap, and verifies the corner preference against its journal. It does not click, focus, drag, resize, minimize or restart a user application. Offscreen rendering proves the drawing path works; it does not establish window stacking or visual fidelity.
+`just smoke` verifies the installed signature and running executable path, parses the actual config, checks Accessibility, enumerates eligible owners and displays, renders the real title view to an offscreen bitmap, exercises 32 move/resize steps on its own hidden companion panels, and verifies the corner preference against its journal. It does not click, focus, drag, resize, minimize or restart a user application. Hidden rendering and geometry checks prove those code paths work; they do not establish window stacking or end-to-end visual latency.
 
 The deployment backup directory and observed smoke results are recorded in `deployment-smoke.txt`. No screenshots or user document content are captured by the smoke check. The original HTML investigation remains a source analysis pinned to the original repository revisions; this document describes the later implementation.
 

@@ -277,12 +277,26 @@ impl WindowManager {
         self.decorations.borrow_mut().track_live();
     }
 
-    pub(crate) unsafe fn window_server_decorations_changed(&self, leaving: &[u32], reorder: bool) {
+    pub(crate) unsafe fn window_server_decorations_changed(
+        &self,
+        leaving: &[u32],
+        reordered: &[u32],
+    ) {
         for &id in leaving {
             self.decorations.borrow_mut().window_leaving(id);
         }
-        if reorder || !leaving.is_empty() {
-            self.paint_decorations(reorder);
+        let buttons: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
+        if buttons & 3 != 0 {
+            // Raising a dragged owner can emit repeated reorder notifications.
+            // Keep its existing companions above it without scanning every CG
+            // window, rebuilding specs or reordering unrelated floaters.
+            if !self.paused && !self.space_overlay_suppressed && !self.fullscreen_overlay_suppressed
+            {
+                self.decorations.borrow().reorder_owners(reordered);
+            }
+            self.track_decoration_frames();
+        } else if !reordered.is_empty() || !leaving.is_empty() {
+            self.paint_decorations(!reordered.is_empty());
         } else {
             self.track_decoration_frames();
         }
@@ -652,6 +666,15 @@ impl WindowManager {
             || self.external_window_drag.enforcement_suspended()
             || self.decoration_drag.is_some()
         {
+            return;
+        }
+        let buttons: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
+        if buttons & 3 != 0 {
+            // Focus/title events can queue discovery between mouse-down and the
+            // first drag event. Cross-process AX discovery here can stall the
+            // very first motion even though subsequent frames use the fast path.
+            self.track_decoration_frames();
+            crate::events::start_decoration_tracking();
             return;
         }
         if self.paused {

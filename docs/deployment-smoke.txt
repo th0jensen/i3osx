@@ -4,27 +4,39 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified deployment PID: 36580
+Current verified deployment PID: 38873
 
 Validation:
-- just check: PASS (formatting, 111 tests, debug build, release build).
+- just check: PASS (formatting, 112 tests, debug build, release build).
 - just install: PASS (signed staging artifact, hidden renderer/selector preflight,
   atomic replacement, stable installed process path and startup survival check).
 - just smoke: PASS (signature, Accessibility, config/state parsing, AX inventory,
-  offscreen title rendering, preference ownership, running process).
-- Live desktop snapshot: 1 display, 3 tiled owners, 3 floating owners.
+  offscreen title rendering, 32 move/resize steps on its own hidden companions,
+  preference ownership, running process).
+- Live desktop snapshot: 1 display, 2 tiled owners, 3 floating owners.
 - Native title replacement candidates in this snapshot: 0. Unified/custom chrome
   uses the external title fallback; no claim of universal native chrome removal.
-- Direct WindowServer bounds reads: 32/32 successful, mean 71.8 microseconds/read.
+- Direct WindowServer bounds reads: 32/32 successful, mean 21.8 microseconds/read.
   This measures the read call only, not end-to-end visual drag latency.
-- Configured corner radius 0.01 matches the durable ownership journal.
+- Configured corner radius 0.25 matches the durable ownership journal.
 - Explicit just stop in the previous pass restored the original corner preference
   and removed the ownership journal; the baseline preference was absent.
 - Startup recovery also restored an earlier interrupted deployment's journal.
 
-QA follow-up implemented:
-- Radius reduced from 0.5 to 0.01; zero is treated as unset by this technique.
-- Border overlaps the client edge by 0.5 points to cover the antialiased seam.
+Latest QA follow-up implemented:
+- User found radius 0.01 ineffective. Raised it to 0.25 as the next intermediate
+  experiment between 0.01 and the effective 0.5; minimum effective value unknown.
+- Removed the half-point inward overlap. The entire 2-point border now sits
+  outside the owner, with a regression test covering movement and resizing.
+- Border/title movement is batched under a short WindowServer update guard;
+  layer actions are disabled and committed before presentation resumes.
+- Pure translations use setFrameOrigin rather than the resizing/layout path.
+- During mouse-down, WindowServer reorder callbacks only reorder companions for
+  affected owners from cached state. Full visibility scans wait until idle.
+- Focus/title-triggered full AX discovery waits until mouse release, including
+  the interval between initial mouse-down and the first native drag event.
+
+Retained from the previous QA pass:
 - Geometry movement path reads direct WindowServer bounds, moves only companion
   surfaces, flushes changed geometry, and polls at 120 Hz only while dragging.
   It avoids full CG window-list scans and cross-process AX frame reads on the fast
@@ -39,6 +51,8 @@ Backups:
   ~/Library/Application Support/i3osx/deployment-backups/20261022-194900
 - Previous QA installation/config/state/journal:
   ~/Library/Application Support/i3osx/deployment-backups/20261022-201424-qa2
+- Installation/config/state/journal before this QA pass:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-202749-qa3
 
 Installation hardening during this work:
 - Replaced the stale default signing-certificate hash with the available matching
@@ -51,7 +65,8 @@ User QA pending:
 - Visual corner result after reopening apps; app/OS masks can differ.
 - Perceived drag latency, overlapping-app stacking, native toolbar usability,
   floating tab grouping, minimize/restore, Spaces/fullscreen and display changes.
-- No clicks, simulated drags, app restarts, or screenshots were used for smoke QA.
+- No clicks, simulated drags of user windows, app restarts, or screenshots were
+  used for smoke QA. The new movement probe operates only on its hidden panels.
   The user is testing the live desktop while the Mac remains in use.
 
 See window-decorations-qa.md for configuration, shortcuts and platform limits.
