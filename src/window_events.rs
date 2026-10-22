@@ -13,6 +13,7 @@ type Notify = unsafe extern "C" fn(u32, *const c_void, usize, *mut c_void);
 type Register = unsafe extern "C" fn(Notify, u32, *mut c_void) -> i32;
 type Request = unsafe extern "C" fn(i32, *const u32, i32) -> i32;
 type Bounds = unsafe extern "C" fn(i32, u32, *mut NSRect) -> i32;
+type Level = unsafe extern "C" fn(i32, u32, *mut i32) -> i32;
 struct API {
     register: Register,
     request: Request,
@@ -52,6 +53,22 @@ pub(crate) unsafe fn live_bounds(id: u32) -> Option<Frame> {
         .all(|v| v.is_finite())
         .then_some(frame)
         .filter(|f| f.width > 0.0 && f.height > 0.0)
+}
+
+pub(crate) unsafe fn live_level(id: u32) -> Option<i32> {
+    static LEVEL: OnceLock<Option<Level>> = OnceLock::new();
+    let get = LEVEL
+        .get_or_init(|| {
+            let symbol = libc::dlsym(libc::RTLD_DEFAULT, c"SLSGetWindowLevel".as_ptr());
+            if symbol.is_null() {
+                None
+            } else {
+                Some(std::mem::transmute::<*mut c_void, Level>(symbol))
+            }
+        })
+        .as_ref()?;
+    let mut level = 0;
+    (get(SLSMainConnectionID(), id, &mut level) == 0).then_some(level)
 }
 
 unsafe extern "C" {

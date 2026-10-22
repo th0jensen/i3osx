@@ -75,9 +75,10 @@ static INTERACTION_OWNER: AtomicU32 = AtomicU32::new(u32::MAX);
 static AWAITING_NATIVE_FOCUS: AtomicBool = AtomicBool::new(false);
 static PROBE_SAMPLES: AtomicU64 = AtomicU64::new(0);
 static SAMPLE_WRITER: Mutex<()> = Mutex::new(());
-// Keep fallback sampling within half a 120 Hz display interval. Notifications
-// still take the inline path; inactive owners remain unsampled.
+// AX writes are independently capped. The server-only follower uses a shorter
+// interval during input to reduce the phase gap after native server-side moves.
 pub(crate) const ACTIVE_SAMPLE_PERIOD: Duration = Duration::from_nanos(4_166_667);
+const ACTIVE_FOLLOW_PERIOD: Duration = Duration::from_millis(1);
 // Retained across AppKit registration handoffs, so inactive title redraws do
 // not repeatedly query the foreign owner. Invalidated when hidden/destroyed.
 static RESTING_STACKS: LazyLock<Mutex<HashMap<u32, Stack>>> =
@@ -255,6 +256,7 @@ fn start_worker() {
                 let mut last_generation = 0;
                 let mut was_active = false;
                 let mut last_idle_check = Instant::now();
+                let mut last_order_repair = Instant::now();
                 loop {
                     let started = Instant::now();
                     let generation = *WAKE.0.lock().unwrap();
@@ -265,15 +267,14 @@ fn start_worker() {
                         }
                         continue;
                     }
-                    let entries: Vec<_> = WINDOWS
+                    let owner = ACTIVE_OWNER.load(Ordering::Acquire);
+                    let entry = WINDOWS
                         .lock()
                         .unwrap()
-                        .iter()
-                        .filter(|(id, _)| is_active(**id))
-                        .map(|(&id, m)| (id, m.revision))
-                        .collect();
+                        .get(&owner)
+                        .map(|m| (owner, m.revision));
                     let probe_mode = PROBE_MODE.load(Ordering::Relaxed);
-                    let active = !entries.is_empty()
+                    let active = entry.is_some()
                         && (probe_mode == 1
                             || (probe_mode == 0
                                 && (CGEventSourceButtonState(0, 0)
@@ -283,10 +284,17 @@ fn start_worker() {
                     let idle_check = last_idle_check.elapsed() >= Duration::from_millis(100);
                     if active || was_active || idle_check || generation != last_generation {
                         let _pool = crate::native::AutoreleasePoolGuard::new();
-                        for (owner, revision) in &entries {
-                            // Reassert our chrome band throughout the gesture,
-                            // including samples without movement.
-                            sample_owner(*owner, *revision, active || idle_check);
+                        let repair_order = idle_check
+                            || (active && last_order_repair.elapsed() >= Duration::from_millis(8));
+                        if let Some((owner, revision)) = entry {
+                            // Read at the motion cadence, but do not issue a
+                            // thousand stationary stacking transactions/second.
+                            // Movement, strata changes and order notifications
+                            // still repair stacking in the same transaction.
+                            sample_owner(owner, revision, repair_order);
+                        }
+                        if repair_order {
+                            last_order_repair = Instant::now();
                         }
                         if idle_check {
                             last_idle_check = Instant::now();
@@ -296,7 +304,7 @@ fn start_worker() {
                     was_active = active;
                     let guard = WAKE.0.lock().unwrap();
                     if *guard == generation {
-                        if entries.is_empty() {
+                        if entry.is_none() {
                             drop(WAKE.1.wait(guard).unwrap());
                         } else {
                             drop(
@@ -304,7 +312,7 @@ fn start_worker() {
                                     .wait_timeout(
                                         guard,
                                         if active {
-                                            ACTIVE_SAMPLE_PERIOD.saturating_sub(started.elapsed())
+                                            ACTIVE_FOLLOW_PERIOD.saturating_sub(started.elapsed())
                                         } else {
                                             Duration::from_secs_f64(1.0 / 60.0)
                                         },
@@ -526,8 +534,9 @@ unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) -> bool {
     if PROBE_MODE.load(Ordering::Relaxed) != 0 {
         PROBE_SAMPLES.fetch_add(1, Ordering::Relaxed);
     }
-    // One-window metadata comes directly from the server even when the main loop
-    // or its notification cache is behind a foreign app's native drag.
+    // Direct bounds/level reads avoid CGWindowListCopyWindowInfo's snapshot
+    // construction and occasional full-frame stalls. Public snapshot fallback
+    // is retained only for hosts where the optional direct reads fail.
     let Some((frame, level)) = server_state(owner) else {
         return false;
     };
@@ -949,6 +958,15 @@ unsafe fn server_bounds(window: u32) -> Option<Frame> {
 }
 
 unsafe fn server_state(window: u32) -> Option<(Frame, i32)> {
+    if let Some(state) =
+        crate::window_events::live_bounds(window).zip(crate::window_events::live_level(window))
+    {
+        return Some(state);
+    }
+    public_server_state(window)
+}
+
+unsafe fn public_server_state(window: u32) -> Option<(Frame, i32)> {
     use cocoa::base::id;
     let list = crate::native::CGWindowListCopyWindowInfo(1 << 3, window);
     if list.is_null() {
@@ -969,6 +987,44 @@ unsafe fn server_state(window: u32) -> Option<(Frame, i32)> {
             && f.width > 0.0
             && f.height > 0.0
     })
+}
+
+/// Read-only comparison on an existing owner. These are API-call durations,
+/// not a compositor/visual benchmark; the user may continue moving the window.
+pub(crate) unsafe fn smoke_read_paths(owner: u32) -> String {
+    let mut direct = Vec::new();
+    let mut public = Vec::new();
+    for _ in 0..32 {
+        let start = Instant::now();
+        if crate::window_events::live_bounds(owner)
+            .zip(crate::window_events::live_level(owner))
+            .is_some()
+        {
+            direct.push(start.elapsed().as_secs_f64() * 1e6);
+        }
+        let start = Instant::now();
+        if public_server_state(owner).is_some() {
+            public.push(start.elapsed().as_secs_f64() * 1e6);
+        }
+    }
+    let summary = |mut values: Vec<f64>| {
+        values.sort_by(f64::total_cmp);
+        if values.is_empty() {
+            return "unavailable".to_string();
+        }
+        format!(
+            "n={} p50={:.1} p95={:.1} max={:.1}",
+            values.len(),
+            values[values.len() / 2],
+            values[(values.len() * 95 / 100).min(values.len() - 1)],
+            values[values.len() - 1]
+        )
+    };
+    format!(
+        "motion-read-us direct=[{}] public-snapshot=[{}] scope=read-only-not-visual",
+        summary(direct),
+        summary(public)
+    )
 }
 
 #[cfg(test)]

@@ -71,6 +71,7 @@ pub(crate) unsafe fn run() -> Result<(), String> {
         corners::smoke_status(config.decorations.square_client_corners)?
     );
     if let Some(id) = owner.window_id {
+        println!("smoke: {}", crate::companion_motion::smoke_read_paths(id));
         let start = std::time::Instant::now();
         let mut reads = 0;
         for _ in 0..32 {
