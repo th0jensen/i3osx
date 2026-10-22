@@ -773,7 +773,7 @@ pub(crate) unsafe fn smoke_independent_tracking(
         let deadline = std::time::Instant::now() + Duration::from_millis(250);
         loop {
             let matches_stack = [ring, title].iter().all(|s| {
-                server_state(s.id).is_some_and(|(_, l)| l == level)
+                public_server_state(s.id).is_some_and(|(_, l)| l == level)
                     && (api.get_sublevel)(SLSMainConnectionID(), s.id) == sublevel + 1
             });
             if smoke_position(frame, ring, title).is_ok()
@@ -816,7 +816,7 @@ pub(crate) unsafe fn smoke_independent_tracking(
     let deadline = Instant::now() + Duration::from_millis(250);
     loop {
         let strata = [ring, title].iter().all(|s| {
-            server_state(s.id).is_some_and(|(_, level)| level == 0)
+            public_server_state(s.id).is_some_and(|(_, level)| level == 0)
                 && (api.get_sublevel)(SLSMainConnectionID(), s.id) == 17
         });
         let relative = matches!(
@@ -830,7 +830,8 @@ pub(crate) unsafe fn smoke_independent_tracking(
             return Err(format!(
                 "inactive chrome did not return immediately above its owner: strata={strata} ranks={:?} levels={:?} sublevels={:?}",
                 smoke_target_ranks(&[owner, ring.id, title.id, other_client]),
-                [owner, ring.id, title.id, other_client].map(|id| server_state(id).map(|(_, l)| l)),
+                [owner, ring.id, title.id, other_client]
+                    .map(|id| public_server_state(id).map(|(_, l)| l)),
                 [owner, ring.id, title.id, other_client]
                     .map(|id| (api.get_sublevel)(SLSMainConnectionID(), id))
             ));
@@ -954,7 +955,9 @@ unsafe fn own_server_origin(window: u32) -> Option<(f64, f64)> {
 }
 
 unsafe fn server_bounds(window: u32) -> Option<Frame> {
-    server_state(window).map(|(frame, _)| frame)
+    // Probe assertions independently observe public server snapshots, rather
+    // than validating the motion writer with its own optimized read path.
+    public_server_state(window).map(|(frame, _)| frame)
 }
 
 unsafe fn server_state(window: u32) -> Option<(Frame, i32)> {
