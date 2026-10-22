@@ -60,7 +60,7 @@ pub(crate) unsafe fn run() -> Result<(), String> {
         .filter(|window| window.decoration_only)
         .count();
     println!(
-        "smoke: accessibility=granted displays={} tiled={} floating={} design=B border-only-clients={} offscreen-title=rendered hidden-companion-geometry=passed transparent-server-transactions=64/64 layer-hierarchy=16/16 inline=8 idle=8 main-loop=blocked inactive-culling=passed mission-control-hide-pause-restore=passed",
+        "smoke: accessibility=granted displays={} tiled={} floating={} design=B border-only-clients={} offscreen-title=rendered hidden-companion-geometry=passed transparent-server-transactions=64/64 cached-repaint-no-rewind=8/8 focus-colors=9/9 layer-hierarchy=16/16 inline=8 idle=8 main-loop=blocked inactive-culling=passed mission-control-hide-pause-restore=passed",
         screens.len(),
         tiled.len(),
         floating.len(),

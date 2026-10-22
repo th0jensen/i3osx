@@ -75,6 +75,9 @@ static INTERACTION_OWNER: AtomicU32 = AtomicU32::new(u32::MAX);
 static AWAITING_NATIVE_FOCUS: AtomicBool = AtomicBool::new(false);
 static PROBE_SAMPLES: AtomicU64 = AtomicU64::new(0);
 static SAMPLE_WRITER: Mutex<()> = Mutex::new(());
+// Keep fallback sampling within half a 120 Hz display interval. Notifications
+// still take the inline path; inactive owners remain unsampled.
+pub(crate) const ACTIVE_SAMPLE_PERIOD: Duration = Duration::from_nanos(4_166_667);
 // Retained across AppKit registration handoffs, so inactive title redraws do
 // not repeatedly query the foreign owner. Invalidated when hidden/destroyed.
 static RESTING_STACKS: LazyLock<Mutex<HashMap<u32, Stack>>> =
@@ -109,6 +112,14 @@ pub(crate) fn release_interaction() {
         // read confirms the post-gesture focus. Never replay pre-drag focus.
         AWAITING_NATIVE_FOCUS.store(true, Ordering::Release);
     }
+}
+
+/// Application deactivation is authoritative even if a mouse-up/native-focus
+/// handoff is pending. Do not let cached paint specs re-activate that owner.
+pub(crate) fn invalidate_focus() {
+    INTERACTION_OWNER.store(u32::MAX, Ordering::Release);
+    AWAITING_NATIVE_FOCUS.store(true, Ordering::Release);
+    activate(None);
 }
 
 pub(crate) fn activate(owner: Option<u32>) {
@@ -245,6 +256,7 @@ fn start_worker() {
                 let mut was_active = false;
                 let mut last_idle_check = Instant::now();
                 loop {
+                    let started = Instant::now();
                     let generation = *WAKE.0.lock().unwrap();
                     if crate::mission_control::active() {
                         let guard = WAKE.0.lock().unwrap();
@@ -291,11 +303,11 @@ fn start_worker() {
                                 WAKE.1
                                     .wait_timeout(
                                         guard,
-                                        Duration::from_secs_f64(if active {
-                                            1.0 / 120.0
+                                        if active {
+                                            ACTIVE_SAMPLE_PERIOD.saturating_sub(started.elapsed())
                                         } else {
-                                            1.0 / 60.0
-                                        }),
+                                            Duration::from_secs_f64(1.0 / 60.0)
+                                        },
                                     )
                                     .unwrap(),
                             );
@@ -457,8 +469,9 @@ pub(crate) unsafe fn notified_motion(owner: u32) -> bool {
         return true;
     }
     let _pool = crate::native::AutoreleasePoolGuard::new();
-    sample_owner(owner, revision, true);
-    wake();
+    if !sample_owner(owner, revision, false) {
+        wake();
+    }
     WINDOWS
         .try_lock()
         .ok()
@@ -503,12 +516,12 @@ pub(crate) fn reorder(owner: u32) -> bool {
     found
 }
 
-unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
+unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) -> bool {
     let Ok(_writer) = SAMPLE_WRITER.try_lock() else {
-        return;
+        return false;
     };
     if crate::mission_control::active() || !is_active(owner) {
-        return;
+        return false;
     }
     if PROBE_MODE.load(Ordering::Relaxed) != 0 {
         PROBE_SAMPLES.fetch_add(1, Ordering::Relaxed);
@@ -516,19 +529,19 @@ unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
     // One-window metadata comes directly from the server even when the main loop
     // or its notification cache is behind a foreign app's native drag.
     let Some((frame, level)) = server_state(owner) else {
-        return;
+        return false;
     };
     let Some(stack) = owner_stack(owner, level) else {
-        return;
+        return false;
     };
     let Ok(mut windows) = WINDOWS.try_lock() else {
-        return;
+        return false;
     };
     let Some(motion) = windows.get_mut(&owner).filter(|m| m.revision == revision) else {
-        return;
+        return false;
     };
     if crate::mission_control::active() || !is_active(owner) {
-        return;
+        return false;
     }
     motion.observed = frame;
     let moved = (motion.frame.x - frame.x).abs() > 0.01 || (motion.frame.y - frame.y).abs() > 0.01;
@@ -554,6 +567,7 @@ unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
             motion.ordered_at = Some(Instant::now());
         }
     }
+    true
 }
 
 unsafe fn transact(
@@ -979,6 +993,15 @@ mod tests {
         confirm_native_focus(Some(10));
         assert!(is_active(10));
         assert_eq!(presentation_owner(Some(10)), Some(10));
+        interact(Some(10));
+        invalidate_focus();
+        assert!(!is_active(10));
+        assert_eq!(presentation_owner(Some(10)), None);
+        focus(Some(10)); // stale paint after app deactivation
+        release_interaction();
+        assert!(!is_active(10));
+        confirm_native_focus(Some(7));
+        assert!(is_active(7));
         focus(None);
         assert!(!is_active(10));
     }

@@ -1883,12 +1883,12 @@ unsafe fn set_ax_size(element: AXUIElementRef, target: Frame) -> bool {
 // Suppressing the attribute for the duration of an automated geometry write makes the
 // write apply immediately; the prior value is restored on drop so assistive features
 // keep working.
-struct EnhancedUserInterfaceSuppression {
+pub(crate) struct EnhancedUserInterfaceSuppression {
     app: AXUIElementRef,
 }
 
 impl EnhancedUserInterfaceSuppression {
-    unsafe fn for_window(element: AXUIElementRef) -> Self {
+    pub(crate) unsafe fn for_window(element: AXUIElementRef) -> Self {
         let mut pid: pid_t = 0;
         if AXUIElementGetPid(element, &mut pid) != 0 || pid <= 0 {
             return Self { app: ptr::null() };
@@ -1931,12 +1931,25 @@ pub(crate) unsafe fn set_ax_frame_from_current(
     current: Frame,
     target: Frame,
 ) -> bool {
+    if !position_needs_update(current, target) && !size_needs_update(current, target) {
+        return true;
+    }
+    let _enhanced_ui = EnhancedUserInterfaceSuppression::for_window(element);
+    set_ax_frame_during_gesture(element, current, target)
+}
+
+/// The geometry worker holds enhanced-UI suppression for the whole gesture,
+/// rather than doing application AX reads and toggles for every pointer sample.
+pub(crate) unsafe fn set_ax_frame_during_gesture(
+    element: AXUIElementRef,
+    current: Frame,
+    target: Frame,
+) -> bool {
     let update_position = position_needs_update(current, target);
     let update_size = size_needs_update(current, target);
     if !update_position && !update_size {
         return true;
     }
-    let _enhanced_ui = EnhancedUserInterfaceSuppression::for_window(element);
     match (
         update_position,
         update_size,

@@ -75,6 +75,8 @@ thread_local! {
     static SPLIT_RESIZE_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
     static EXTERNAL_DRAG_RELEASE_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
     static DECORATION_TRACKING_TIMER: Cell<id> = const { Cell::new(nil) };
+    static FOCUS_RECONCILE_TIMER: Cell<id> = const { Cell::new(nil) };
+    static LAST_FOCUS_EVENT: Cell<Option<std::time::Instant>> = const { Cell::new(None) };
     static EXTERNAL_DRAG_SETTLEMENT_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
     static EXTERNAL_DRAG_SETTLEMENT_ATTEMPTS_REMAINING: Cell<u8> = const { Cell::new(0) };
     static SCREEN_PARAMETERS_CHANGE_PENDING: Cell<bool> = const { Cell::new(false) };
@@ -169,6 +171,13 @@ pub(crate) unsafe extern "C" fn ax_observer_callback(
         let control_focus_notification =
             notification.as_deref() == Some("AXFocusedUIElementChanged");
         let focus_notification = space_focus_notification || control_focus_notification;
+        if focus_notification {
+            let mut pid = 0;
+            if AXUIElementGetPid(element, &mut pid) == 0 && frontmost_application_pid() != Some(pid)
+            {
+                return;
+            }
+        }
         if space_focus_notification {
             schedule_pending_fullscreen_space_change_recheck();
         }
@@ -187,14 +196,13 @@ pub(crate) unsafe extern "C" fn ax_observer_callback(
         let mut refresh_needed = true;
         let manager_reached = with_manager(|manager| {
             if focus_notification {
-                // AX focus events identify the application, so query only its focused
-                // window and repaint from cached state now. Full discovery still runs on
-                // the next loop to reconcile Spaces and transient window changes, but it
-                // is no longer on the visual feedback path.
+                // Paint cached focus now. Reconcile discovery only after the
+                // switch sequence settles, keeping it out of rapid Cmd-Tab.
                 let handled = manager.handle_focus_changed(element);
-                if control_focus_notification && handled {
-                    // A field/control focus transition needs cached chrome
-                    // feedback, not a new full application/window discovery.
+                if handled {
+                    if space_focus_notification {
+                        schedule_focus_reconciliation();
+                    }
                     refresh_needed = false;
                     return;
                 }
@@ -237,7 +245,11 @@ pub(crate) unsafe extern "C" fn ax_observer_callback(
         if !manager_reached && destroyed_notification {
             schedule_destroyed_window_reconciliation(element);
         } else if refresh_needed {
-            schedule_refresh_next_run_loop();
+            if focus_notification {
+                schedule_focus_reconciliation();
+            } else {
+                schedule_refresh_next_run_loop();
+            }
         }
     }
 }
@@ -992,6 +1004,34 @@ pub(crate) unsafe fn schedule_refresh_next_run_loop() {
     ];
 }
 
+unsafe fn schedule_focus_reconciliation() {
+    LAST_FOCUS_EVENT.with(|last| last.set(Some(std::time::Instant::now())));
+    if FOCUS_RECONCILE_TIMER.with(|timer| timer.get() != nil) {
+        return;
+    }
+    let block = ConcreteBlock::new(|_: id| unsafe {
+        if LAST_FOCUS_EVENT.with(|last| {
+            last.get()
+                .is_some_and(|at| at.elapsed() < std::time::Duration::from_millis(100))
+        }) {
+            return;
+        }
+        let timer = FOCUS_RECONCILE_TIMER.with(|timer| timer.replace(nil));
+        if timer != nil {
+            let _: () = msg_send![timer, invalidate];
+        }
+        schedule_refresh_next_run_loop();
+    })
+    .copy();
+    let timer: id =
+        msg_send![class!(NSTimer), timerWithTimeInterval: 0.025_f64 repeats: YES block: &*block];
+    let run_loop: id = msg_send![class!(NSRunLoop), mainRunLoop];
+    let mode = NSString::alloc(nil).init_str("kCFRunLoopCommonModes");
+    let _: () = msg_send![run_loop, addTimer: timer forMode: mode];
+    let _: () = msg_send![mode, release];
+    FOCUS_RECONCILE_TIMER.with(|stored| stored.set(timer));
+}
+
 pub(crate) unsafe fn schedule_frame_verification_after(delay: f64) {
     // Coalesce on the earliest requested deadline: a pending far-out backoff retry must
     // not swallow the immediate verification a fresh enforcement pass just asked for.
@@ -1097,10 +1137,7 @@ pub(crate) unsafe fn install_refresh_monitors() {
     })
     .copy();
 
-    for notification in [
-        "NSWorkspaceDidActivateApplicationNotification",
-        "NSWorkspaceDidWakeNotification",
-    ] {
+    for notification in ["NSWorkspaceDidWakeNotification"] {
         let name = NSString::alloc(nil).init_str(notification);
         let _: id = msg_send![
             workspace_center,
@@ -1110,6 +1147,30 @@ pub(crate) unsafe fn install_refresh_monitors() {
             usingBlock: &*refresh_block
         ];
         let _: () = msg_send![name, release];
+    }
+
+    for (notification, activated) in [
+        ("NSWorkspaceDidDeactivateApplicationNotification", false),
+        ("NSWorkspaceDidActivateApplicationNotification", true),
+    ] {
+        let focus_block = ConcreteBlock::new(move |_: id| unsafe {
+            with_manager(|manager| {
+                manager.application_focus_changed();
+                if activated && let Some(pid) = frontmost_application_pid() {
+                    let app = AXUIElementCreateApplication(pid);
+                    if !app.is_null() {
+                        manager.handle_focus_changed(app);
+                        CFRelease(app as CFTypeRef);
+                    }
+                }
+            });
+            schedule_focus_reconciliation();
+        })
+        .copy();
+        let name = NSString::alloc(nil).init_str(notification);
+        let _: id = msg_send![workspace_center, addObserverForName: name object: nil queue: nil usingBlock: &*focus_block];
+        let _: () = msg_send![name, release];
+        Box::leak(Box::new(focus_block));
     }
 
     let launch_name = NSString::alloc(nil).init_str("NSWorkspaceDidLaunchApplicationNotification");

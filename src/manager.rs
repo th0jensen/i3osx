@@ -136,13 +136,6 @@ struct FloatingGroup {
     active: Option<WindowKey>,
 }
 
-struct DecorationDrag {
-    key: WindowKey,
-    origin: Frame,
-    cursor: (f64, f64),
-    resize: bool,
-}
-
 impl ObservedWindowIdentity {
     unsafe fn new(element: AXUIElementRef, key: WindowKey) -> Self {
         CFRetain(element as CFTypeRef);
@@ -168,7 +161,7 @@ pub(crate) struct WindowManager {
     previous_floating_focus: Option<WindowKey>,
     last_floating_focus: Option<WindowKey>,
     floating_groups: Vec<FloatingGroup>,
-    decoration_drag: Option<DecorationDrag>,
+    decoration_drag: Option<()>,
     geometry_worker: GeometryWorker,
     corners: CornerPreference,
     pub(crate) focused: Option<ManagedWindow>,
@@ -296,6 +289,7 @@ impl WindowManager {
         }
         let buttons: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
         if buttons == 0 && self.decoration_drag.take().is_some() {
+            self.geometry_worker.end_drag();
             crate::companion_motion::release_interaction();
             crate::events::schedule_refresh_next_run_loop();
         }
@@ -599,46 +593,28 @@ impl WindowManager {
         // Switching a tab changes the companion's owner. Do not leave a drag
         // captured by the old panel while that panel is being replaced.
         if floating && selected_active {
-            let origin = ax_frame(window.element).unwrap_or(window.frame);
-            self.decoration_drag = Some(DecorationDrag {
-                key,
+            let origin = window
+                .window_id
+                .and_then(|id| crate::window_events::live_bounds(id))
+                .or_else(|| ax_frame(window.element))
+                .unwrap_or(window.frame);
+            self.geometry_worker.begin_drag(
+                window.element,
+                window.window_id,
                 origin,
                 cursor,
                 resize,
-            });
+            );
+            self.decoration_drag = Some(());
             crate::events::start_decoration_tracking();
         }
         self.refresh_decorations();
         self.redraw_tab_focus_from_cache();
     }
 
-    pub(crate) unsafe fn update_decoration_drag(&mut self, cursor: (f64, f64)) {
-        let Some(drag) = &self.decoration_drag else {
-            return;
-        };
-        let Some(window) = self.floating_inventory.iter().find(|w| w.key() == drag.key) else {
-            return;
-        };
-        let delta = (cursor.0 - drag.cursor.0, cursor.1 - drag.cursor.1);
-        let target = if drag.resize {
-            Frame {
-                width: (drag.origin.width + delta.0).max(220.0),
-                height: (drag.origin.height + delta.1).max(140.0),
-                ..drag.origin
-            }
-        } else {
-            Frame {
-                x: drag.origin.x + delta.0,
-                y: drag.origin.y + delta.1,
-                ..drag.origin
-            }
-        };
-        self.geometry_worker
-            .submit(window.element, window.window_id, target);
-    }
-
     pub(crate) fn end_decoration_drag(&mut self) {
         self.decoration_drag = None;
+        self.geometry_worker.end_drag();
         crate::companion_motion::release_interaction();
     }
 
@@ -816,6 +792,17 @@ impl WindowManager {
                 })
                 .map(ManagedWindow::key)
                 .or_else(|| Some(focused.key()));
+        }
+        // App switches can happen while cross-process discovery is blocked.
+        // A completed read from the previous application must not revive it.
+        if self
+            .native_focused
+            .as_ref()
+            .is_some_and(|key| Some(key.pid) != frontmost_application_pid())
+        {
+            self.application_focus_changed();
+            crate::events::schedule_refresh_next_run_loop();
+            return;
         }
         crate::companion_motion::confirm_native_focus(
             self.native_focused.as_ref().and_then(|key| key.window_id),
@@ -1284,6 +1271,13 @@ impl WindowManager {
         }
         let focused_element = copy_focused_window(app);
         CFRelease(app as CFTypeRef);
+        if frontmost_application_pid() != Some(pid) {
+            if let Some(element) = focused_element {
+                CFRelease(element as CFTypeRef);
+            }
+            self.application_focus_changed();
+            return false;
+        }
         let Some(focused_element) = focused_element else {
             return false;
         };
@@ -1307,7 +1301,7 @@ impl WindowManager {
         let Some(focused) = focused else {
             self.native_focused = None;
             crate::companion_motion::confirm_native_focus(None);
-            self.refresh_decorations();
+            self.decorations.borrow_mut().sync_focus();
             self.redraw_tab_focus_from_cache();
             return false;
         };
@@ -1319,9 +1313,9 @@ impl WindowManager {
             .any(|window| window.same_window(&focused))
         {
             self.focused_is_authoritative = false;
-            self.reconcile_floating_groups();
-            self.refresh_decorations();
+            self.decorations.borrow_mut().sync_focus();
             self.redraw_tab_focus_from_cache();
+            self.reconcile_floating_groups();
             return true;
         }
         let changed = !self.focused_is_authoritative
@@ -1331,11 +1325,27 @@ impl WindowManager {
                 .is_none_or(|current| !current.same_ax_window(&focused));
         self.focused = Some(focused);
         self.focused_is_authoritative = true;
-        self.refresh_decorations();
+        self.decorations.borrow_mut().sync_focus();
         if changed {
-            self.redraw_overlays_from_cache();
+            self.redraw_tab_focus_from_cache();
         }
         true
+    }
+
+    /// Workspace activation/deactivation uses cached identity before any AX
+    /// discovery. Check the current frontmost PID, not an old queued event PID.
+    pub(crate) unsafe fn application_focus_changed(&mut self) {
+        let pid = frontmost_application_pid();
+        let old_pid = self.native_focused.as_ref().map(|key| key.pid);
+        if old_pid.is_some() && old_pid != pid {
+            self.native_focused = None;
+            self.focused_is_authoritative = false;
+            self.decoration_drag = None;
+            self.geometry_worker.cancel_pending();
+            crate::companion_motion::invalidate_focus();
+            self.decorations.borrow_mut().sync_focus();
+            self.redraw_tab_focus_from_cache();
+        }
     }
 
     pub(crate) unsafe fn handle_window_destroyed(&mut self, element: AXUIElementRef) {
@@ -2666,23 +2676,6 @@ impl WindowManager {
         self.ensure_active_overlays(&screens);
         let groups = build_screen_groups(&screens, &self.windows);
         self.update_overlays(&screens, &groups);
-    }
-
-    unsafe fn redraw_overlays_from_cache(&self) {
-        if overlay_refresh_action(
-            self.paused,
-            self.space_overlay_suppressed,
-            self.fullscreen_overlay_suppressed,
-            false,
-        ) != OverlayRefreshAction::Update
-        {
-            return;
-        }
-
-        // Focus changes do not alter display geometry. Avoid screen enumeration and
-        // cross-process window discovery on this latency-sensitive repaint path.
-        let groups = build_screen_groups(&self.known_screens, &self.windows);
-        self.update_overlays(&self.known_screens, &groups);
     }
 
     pub(crate) unsafe fn update_overlays(&self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {

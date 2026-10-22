@@ -15,6 +15,7 @@ use objc::runtime::{Class, Object, Sel};
 use objc::{class, msg_send, sel, sel_impl};
 use std::collections::{HashMap, HashSet};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, OnceLock};
 
 #[derive(Clone, Copy, Debug)]
@@ -487,6 +488,48 @@ impl WindowDecoration {
         owner: u32,
         reorder: bool,
     ) {
+        // Drawing or a focus change must not stop the server writer, reconcile
+        // an old AppKit origin, and then register an already stale snapshot.
+        // Translation belongs entirely to the motion path while sizes match.
+        if self.configured
+            && self.motion_owner == Some(owner)
+            && self.border_width == border
+            && same_surface_sizes(self.geometry, geometry)
+            && crate::companion_motion::rendered_frame(owner).is_some()
+        {
+            let changed = self.state.focused != spec.focused
+                || self.state.active != spec.owner.key()
+                || self.state.tabs.len() != spec.tabs.len()
+                || self
+                    .state
+                    .tabs
+                    .iter()
+                    .zip(&spec.tabs)
+                    .any(|(a, b)| a != b || a.title != b.title);
+            if changed {
+                let _updates = CompanionFrameUpdate::new();
+                self.state.focused = spec.focused;
+                self.state.active = spec.owner.key();
+                self.state.tabs = spec.tabs.clone();
+                let layer: id = msg_send![self.ring_view, layer];
+                let color: id = msg_send![
+                    if spec.focused {
+                        i3_focused_border()
+                    } else {
+                        i3_unfocused_border()
+                    },
+                    CGColor
+                ];
+                let _: () = msg_send![layer, setBorderColor: color];
+                let _: () = msg_send![self.view, setNeedsDisplay: YES];
+                let _: () = msg_send![self.view, displayIfNeeded];
+            }
+            if reorder {
+                crate::companion_motion::reorder(owner);
+            }
+            crate::companion_motion::follow(owner);
+            return;
+        }
         // Stop the callback-thread path before AppKit changes size, visibility or
         // appearance. Re-register only after its cached frames are reconciled.
         self.suspend_motion();
@@ -664,6 +707,18 @@ impl WindowDecoration {
             self.border_width > 0.0,
         );
     }
+}
+
+fn same_surface_sizes(a: DecorationGeometry, b: DecorationGeometry) -> bool {
+    let same = |a: Frame, b: Frame| {
+        (a.width - b.width).abs() <= 0.01 && (a.height - b.height).abs() <= 0.01
+    };
+    same(a.outer, b.outer)
+        && match (a.title, b.title) {
+            (Some(a), Some(b)) => same(a, b),
+            (None, None) => true,
+            _ => false,
+        }
 }
 
 struct CompanionFrameUpdate {
@@ -901,22 +956,14 @@ extern "C" fn title_right_down(view: &Object, _: Sel, event: id) {
     }
 }
 
-extern "C" fn title_drag(_: &Object, _: Sel, event: id) {
-    unsafe {
-        if let Some(cursor) = event_cursor_position_ax(event) {
-            crate::events::with_manager(|m| m.update_decoration_drag(cursor));
-        }
-    }
+extern "C" fn title_drag(_: &Object, _: Sel, _: id) {
+    // The AX writer samples the current pointer independently. Replaying
+    // queued mouseDragged coordinates here would pull a loaded app backwards.
 }
 
-extern "C" fn title_up(_: &Object, _: Sel, event: id) {
+extern "C" fn title_up(_: &Object, _: Sel, _: id) {
     unsafe {
-        if let Some(cursor) = event_cursor_position_ax(event) {
-            crate::events::with_manager(|m| {
-                m.update_decoration_drag(cursor);
-                m.end_decoration_drag();
-            });
-        }
+        crate::events::with_manager(|m| m.end_decoration_drag());
         crate::events::schedule_refresh_next_run_loop();
     }
 }
@@ -974,6 +1021,8 @@ struct MoveRequest {
     element: usize,
     window_id: Option<u32>,
     target: Frame,
+    gesture: Option<Arc<DragGesture>>,
+    live_pointer: bool,
 }
 impl Drop for MoveRequest {
     fn drop(&mut self) {
@@ -983,11 +1032,74 @@ impl Drop for MoveRequest {
     }
 }
 
+struct DragGesture {
+    element: usize,
+    window_id: Option<u32>,
+    origin: Frame,
+    anchor: (f64, f64),
+    resize: bool,
+    cancelled: AtomicBool,
+}
+
+impl DragGesture {
+    fn target(&self, cursor: (f64, f64)) -> Frame {
+        let delta = (cursor.0 - self.anchor.0, cursor.1 - self.anchor.1);
+        if self.resize {
+            Frame {
+                width: (self.origin.width + delta.0).max(220.0),
+                height: (self.origin.height + delta.1).max(140.0),
+                ..self.origin
+            }
+        } else {
+            Frame {
+                x: self.origin.x + delta.0,
+                y: self.origin.y + delta.1,
+                ..self.origin
+            }
+        }
+    }
+
+    unsafe fn request(self: &Arc<Self>, cursor: (f64, f64), live_pointer: bool) -> MoveRequest {
+        CFRetain(self.element as CFTypeRef);
+        MoveRequest {
+            element: self.element,
+            window_id: self.window_id,
+            target: self.target(cursor),
+            gesture: Some(self.clone()),
+            live_pointer,
+        }
+    }
+}
+
+impl Drop for DragGesture {
+    fn drop(&mut self) {
+        unsafe { CFRelease(self.element as CFTypeRef) }
+    }
+}
+
 #[derive(Default)]
 struct PendingMove {
     requests: HashMap<usize, MoveRequest>,
     order: std::collections::VecDeque<usize>,
     stop: bool,
+    gesture: Option<Arc<DragGesture>>,
+    last_gesture: Option<std::sync::Weak<DragGesture>>,
+}
+
+impl PendingMove {
+    fn cancel_gestures(&mut self) {
+        if let Some(gesture) = self.last_gesture.take().and_then(|g| g.upgrade()) {
+            gesture.cancelled.store(true, Ordering::Release);
+        }
+        for gesture in self
+            .gesture
+            .iter()
+            .chain(self.requests.values().filter_map(|r| r.gesture.as_ref()))
+        {
+            gesture.cancelled.store(true, Ordering::Release);
+        }
+        self.gesture = None;
+    }
 }
 
 /// Single pending write: a slow AX application cannot build an unbounded drag queue.
@@ -1010,21 +1122,94 @@ impl GeometryWorker {
                         eprintln!("i3osx: could not set floating geometry thread QoS ({result})");
                     }
                 }
+                // This guard lives on the AX writer thread and is restored on
+                // release, cancellation, replacement, overview entry or exit.
+                let mut suppression: Option<(Arc<DragGesture>, EnhancedUserInterfaceSuppression)> =
+                    None;
                 loop {
-                    let request = {
+                    let started = std::time::Instant::now();
+                    let mut request = {
                         let (lock, ready) = &*worker;
                         let mut pending = lock.lock().unwrap();
-                        while pending.requests.is_empty() && !pending.stop {
+                        while pending.requests.is_empty()
+                            && pending.gesture.is_none()
+                            && !pending.stop
+                        {
+                            // Restoring AX state may cross a process boundary;
+                            // never hold the queue lock while doing it.
+                            drop(pending);
+                            drop(suppression.take());
+                            pending = lock.lock().unwrap();
+                            if !pending.requests.is_empty()
+                                || pending.gesture.is_some()
+                                || pending.stop
+                            {
+                                break;
+                            }
                             pending = ready.wait(pending).unwrap();
                         }
                         if pending.stop {
                             break;
                         }
-                        let element = pending.order.pop_front().unwrap();
-                        pending.requests.remove(&element).unwrap()
+                        if let Some(element) = pending.order.pop_front() {
+                            pending.requests.remove(&element).unwrap()
+                        } else {
+                            let gesture = pending.gesture.as_ref().unwrap().clone();
+                            if crate::mission_control::active() {
+                                pending.cancel_gestures();
+                                continue;
+                            }
+                            let live_pointer = unsafe { mouse_buttons_down() };
+                            if !live_pointer {
+                                pending.gesture = None;
+                            }
+                            drop(pending);
+                            let Some(cursor) = (unsafe { current_cursor_position_ax() }) else {
+                                continue;
+                            };
+                            unsafe { gesture.request(cursor, live_pointer) }
+                        }
                     };
                     unsafe {
                         let _pool = AutoreleasePoolGuard::new();
+                        if crate::mission_control::active() {
+                            suppression = None;
+                            continue;
+                        }
+                        if let Some(gesture) = &request.gesture {
+                            if gesture.cancelled.load(Ordering::Acquire) {
+                                continue;
+                            }
+                            if suppression
+                                .as_ref()
+                                .is_none_or(|(old, _)| !Arc::ptr_eq(old, gesture))
+                            {
+                                drop(suppression.take());
+                                suppression = Some((
+                                    gesture.clone(),
+                                    EnhancedUserInterfaceSuppression::for_window(
+                                        request.element as AXUIElementRef,
+                                    ),
+                                ));
+                            }
+                        } else {
+                            suppression = None;
+                        }
+                        if let Some(gesture) = &request.gesture {
+                            if gesture.cancelled.load(Ordering::Acquire)
+                                || crate::mission_control::active()
+                            {
+                                suppression = None;
+                                continue;
+                            }
+                            // Initial AX setup can be slow. Refresh the target
+                            // after setup instead of writing the earlier sample.
+                            if request.live_pointer
+                                && let Some(cursor) = current_cursor_position_ax()
+                            {
+                                request.target = gesture.target(cursor);
+                            }
+                        }
                         if let Some(current) = request
                             .window_id
                             .and_then(|id| crate::window_events::live_bounds(id))
@@ -1032,19 +1217,68 @@ impl GeometryWorker {
                             // Dragging needs a write, not two cross-process AX
                             // frame reads before every write. Keep AX fallback
                             // for owners without a usable WindowServer identity.
-                            let _ = set_ax_frame_from_current(
-                                request.element as AXUIElementRef,
-                                current,
-                                request.target,
-                            );
+                            if request.gesture.is_some() {
+                                let _ = set_ax_frame_during_gesture(
+                                    request.element as AXUIElementRef,
+                                    current,
+                                    request.target,
+                                );
+                            } else {
+                                let _ = set_ax_frame_from_current(
+                                    request.element as AXUIElementRef,
+                                    current,
+                                    request.target,
+                                );
+                            }
                         } else {
-                            let _ = set_ax_frame(request.element as AXUIElementRef, request.target);
+                            if request.gesture.is_some() {
+                                if let Some(current) = ax_frame(request.element as AXUIElementRef) {
+                                    let _ = set_ax_frame_during_gesture(
+                                        request.element as AXUIElementRef,
+                                        current,
+                                        request.target,
+                                    );
+                                }
+                            } else {
+                                let _ =
+                                    set_ax_frame(request.element as AXUIElementRef, request.target);
+                            }
                         }
-                        dispatch_async_f(
-                            dispatch_get_main_queue(),
-                            request.window_id.unwrap_or(0) as usize as *mut libc::c_void,
-                            geometry_committed,
-                        );
+                        // Follow the confirmed server position on this thread,
+                        // without queuing another main-thread geometry read.
+                        let handled = request
+                            .window_id
+                            .is_some_and(|owner| crate::companion_motion::notified_motion(owner));
+                        if !handled || !mouse_buttons_down() {
+                            dispatch_async_f(
+                                dispatch_get_main_queue(),
+                                request.window_id.unwrap_or(0) as usize as *mut libc::c_void,
+                                geometry_committed,
+                            );
+                        }
+                    }
+                    if request.gesture.is_some() {
+                        // Sample the live pointer, never a backlog of NSEvents.
+                        let (lock, ready) = &*worker;
+                        let pending = lock.lock().unwrap();
+                        if pending
+                            .gesture
+                            .as_ref()
+                            .zip(request.gesture.as_ref())
+                            .is_some_and(|(a, b)| Arc::ptr_eq(a, b))
+                            && pending.requests.is_empty()
+                            && !pending.stop
+                        {
+                            drop(
+                                ready
+                                    .wait_timeout(
+                                        pending,
+                                        crate::companion_motion::ACTIVE_SAMPLE_PERIOD
+                                            .saturating_sub(started.elapsed()),
+                                    )
+                                    .unwrap(),
+                            );
+                        }
                     }
                 }
             })
@@ -1070,15 +1304,64 @@ impl GeometryWorker {
                 element: element as usize,
                 window_id,
                 target,
+                gesture: None,
+                live_pointer: false,
             },
         );
         ready.notify_one();
     }
 
+    pub(crate) unsafe fn begin_drag(
+        &self,
+        element: AXUIElementRef,
+        window_id: Option<u32>,
+        origin: Frame,
+        anchor: (f64, f64),
+        resize: bool,
+    ) {
+        CFRetain(element as CFTypeRef);
+        let (lock, ready) = &*self.shared;
+        let mut pending = lock.lock().unwrap();
+        pending.requests.remove(&(element as usize));
+        pending.order.retain(|key| *key != element as usize);
+        pending.cancel_gestures();
+        let gesture = Arc::new(DragGesture {
+            element: element as usize,
+            window_id,
+            origin,
+            anchor,
+            resize,
+            cancelled: AtomicBool::new(false),
+        });
+        pending.last_gesture = Some(Arc::downgrade(&gesture));
+        pending.gesture = Some(gesture);
+        ready.notify_one();
+    }
+
+    pub(crate) fn end_drag(&self) {
+        let (lock, ready) = &*self.shared;
+        let mut pending = lock.lock().unwrap();
+        if let Some(gesture) = pending.gesture.take() {
+            if let Some(cursor) = unsafe { current_cursor_position_ax() } {
+                let key = gesture.element;
+                if !pending.requests.contains_key(&key) {
+                    pending.order.push_back(key);
+                }
+                pending
+                    .requests
+                    .insert(key, unsafe { gesture.request(cursor, false) });
+            }
+        }
+        ready.notify_one();
+    }
+
     pub(crate) fn cancel_pending(&self) {
         let mut pending = self.shared.0.lock().unwrap();
+        pending.cancel_gestures();
         pending.requests.clear();
         pending.order.clear();
+        pending.gesture = None;
+        self.shared.1.notify_one();
     }
 }
 impl Drop for GeometryWorker {
@@ -1086,10 +1369,19 @@ impl Drop for GeometryWorker {
         let (lock, ready) = &*self.shared;
         let mut pending = lock.lock().unwrap();
         pending.stop = true;
+        pending.cancel_gestures();
         pending.requests.clear();
         pending.order.clear();
+        pending.gesture = None;
         ready.notify_one();
     }
+}
+
+unsafe fn mouse_buttons_down() -> bool {
+    unsafe extern "C" {
+        fn CGEventSourceButtonState(state: i32, button: u32) -> bool;
+    }
+    CGEventSourceButtonState(0, 0) || CGEventSourceButtonState(0, 1)
 }
 
 unsafe extern "C" {
@@ -1207,7 +1499,7 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
         .windows
         .insert(auxiliary_key.clone(), auxiliary_decoration);
     crate::companion_motion::confirm_native_focus(None);
-    for phase in 0..5 {
+    for phase in 0..9 {
         match phase {
             1 => crate::companion_motion::interact(key.window_id),
             2 => {
@@ -1216,14 +1508,22 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
             }
             3 => crate::companion_motion::confirm_native_focus(auxiliary_key.window_id),
             4 => crate::companion_motion::confirm_native_focus(None),
+            5 => crate::companion_motion::interact(key.window_id),
+            6 => {
+                crate::companion_motion::invalidate_focus();
+                crate::companion_motion::release_interaction();
+                crate::companion_motion::focus(key.window_id);
+            }
+            7 => crate::companion_motion::confirm_native_focus(auxiliary_key.window_id),
+            8 => crate::companion_motion::confirm_native_focus(None),
             _ => {}
         }
         decorations.sync_focus();
         for (window_key, decoration) in &decorations.windows {
             let focused = if *window_key == auxiliary_key {
-                phase == 3
+                matches!(phase, 3 | 7)
             } else {
-                matches!(phase, 1 | 2)
+                matches!(phase, 1 | 2 | 5)
             };
             let expected = if focused {
                 i3_focused_border()
@@ -1329,6 +1629,31 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
     };
     let anchor_id: i64 = msg_send![anchor.0, windowNumber];
     let last = crate::companion_motion::smoke_pair(base, anchor_id as u32, ring, title)?;
+    // Repaint a stale cached origin after direct movement. Production focus /
+    // title updates must keep the registration and actual server position.
+    crate::companion_motion::register(anchor_id as u32, last, ring, Some(title), true);
+    decoration.motion_owner = Some(anchor_id as u32);
+    let mut repaint_spec = DecorationSpec {
+        owner: spec.owner.clone(),
+        tabs: spec.tabs.clone(),
+        floating: true,
+        focused: false,
+    };
+    for phase in 0..8 {
+        repaint_spec.focused = phase % 2 == 0;
+        repaint_spec.tabs[0].title = format!("hidden repaint {phase}");
+        decoration.update(&repaint_spec, bounds, 2.0, anchor_id as u32, true);
+        let actual = crate::companion_motion::rendered_frame(anchor_id as u32)
+            .ok_or("cached repaint dropped motion registration")?;
+        if frame_needs_update(actual, last) {
+            return Err("cached repaint rewound the tracked origin".into());
+        }
+    }
+    let _: () = msg_send![class!(CATransaction), flush];
+    let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02_f64];
+    let _: () = msg_send![run_loop, runUntilDate: until];
+    crate::companion_motion::smoke_position(last, ring, title)?;
+    decoration.suspend_motion();
     // Returning to the original cached frame must still move the actual server
     // windows back. This catches stale AppKit origins after direct translation.
     decoration.pending_server_frame.set(Some(last));
@@ -1404,6 +1729,58 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn drag_gesture(resize: bool) -> Arc<DragGesture> {
+        Arc::new(DragGesture {
+            // An AX proxy for this test process is sufficient for lifetime
+            // checks. No window, query, geometry write or input is involved.
+            element: unsafe { AXUIElementCreateApplication(std::process::id() as i32) } as usize,
+            window_id: None,
+            origin: Frame {
+                x: -500.0,
+                y: 200.0,
+                width: 600.0,
+                height: 400.0,
+            },
+            anchor: (-200.0, 180.0),
+            resize,
+            cancelled: AtomicBool::new(false),
+        })
+    }
+    #[test]
+    fn gesture_targets_use_current_pointer_without_integrating_old_samples() {
+        let gesture = drag_gesture(false);
+        let far = gesture.target((900.0, -20.0));
+        assert_eq!((far.x, far.y), (600.0, 0.0));
+        let reverse = gesture.target((-250.0, 185.0));
+        assert_eq!((reverse.x, reverse.y), (-550.0, 205.0));
+        let resize = drag_gesture(true).target((-900.0, -900.0));
+        assert_eq!(
+            (resize.x, resize.y, resize.width, resize.height),
+            (-500.0, 200.0, 220.0, 140.0)
+        );
+    }
+    #[test]
+    fn cancellation_invalidates_a_dequeued_gesture_and_its_final_release_write() {
+        let gesture = drag_gesture(false);
+        let request = unsafe { gesture.request((10.0, 20.0), false) };
+        let mut pending = PendingMove {
+            last_gesture: Some(Arc::downgrade(&gesture)),
+            ..Default::default()
+        };
+        // The writer already owns the request; neither the live gesture nor
+        // a queued request remains. Cancellation must still reach that writer.
+        pending.cancel_gestures();
+        assert!(
+            request
+                .gesture
+                .as_ref()
+                .unwrap()
+                .cancelled
+                .load(Ordering::Acquire)
+        );
+        assert!(pending.last_gesture.is_none());
+        assert!(!drag_gesture(false).cancelled.load(Ordering::Acquire));
+    }
     #[test]
     fn live_tracking_preserves_caption_offset_while_owner_moves_and_resizes() {
         let old = Frame {
