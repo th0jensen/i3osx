@@ -188,6 +188,19 @@ pub(crate) unsafe extern "C" fn ax_observer_callback(
         );
         let title_notification = notification.as_deref() == Some("AXTitleChanged");
         let destroyed_notification = notification.as_deref() == Some("AXUIElementDestroyed");
+        match notification.as_deref() {
+            Some("AXWindowMiniaturized") => {
+                if let Some(id) = native_window_id(element) {
+                    crate::window_events::owner_leaving(id);
+                }
+            }
+            Some("AXWindowDeminiaturized") => {
+                if let Some(id) = native_window_id(element) {
+                    crate::window_events::owner_restored(id);
+                }
+            }
+            _ => {}
+        }
         if geometry_notification && managed_ax_geometry_write_active() {
             // Automated writes already own a persistent target and post-batch verification.
             // Suppress only their synchronous callbacks so they cannot trigger full discovery.
@@ -1272,10 +1285,11 @@ pub(crate) unsafe fn install_refresh_monitors() {
             NS_EVENT_TYPE_LEFT_MOUSE_DOWN => {
                 let mut captured = false;
                 if let Some(cursor) = event_cursor_position_ax(event) {
+                    let target = mouse_event_target(event);
                     with_manager(|manager| {
-                        manager.begin_decoration_interaction(cursor);
+                        let owner = manager.begin_decoration_interaction(cursor, target);
                         if !crate::mission_control::active() {
-                            captured = manager.begin_split_resize(cursor);
+                            captured = manager.begin_split_resize(cursor, owner);
                         }
                     });
                 }
@@ -1336,7 +1350,10 @@ pub(crate) unsafe fn install_refresh_monitors() {
             }
             NS_EVENT_TYPE_RIGHT_MOUSE_DOWN => {
                 if let Some(cursor) = event_cursor_position_ax(event) {
-                    with_manager(|manager| manager.begin_decoration_interaction(cursor));
+                    let target = mouse_event_target(event);
+                    with_manager(|manager| {
+                        manager.begin_decoration_interaction(cursor, target);
+                    });
                 }
                 schedule_refresh_next_run_loop();
             }

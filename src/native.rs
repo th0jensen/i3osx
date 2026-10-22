@@ -712,6 +712,84 @@ pub(crate) struct CGWindowSnapshot {
     pub(crate) frame: Frame,
 }
 
+#[derive(Clone, Copy, Default)]
+pub(crate) struct MouseEventTarget {
+    pub(crate) window_id: Option<u32>,
+    pub(crate) pid: Option<pid_t>,
+}
+
+const CG_MOUSE_EVENT_RECEIVING_WINDOW: u32 = 92;
+const CG_EVENT_TARGET_UNIX_PROCESS_ID: u32 = 40;
+
+pub(crate) unsafe fn mouse_event_target(event: id) -> MouseEventTarget {
+    let number: i64 = msg_send![event, windowNumber];
+    let cg: CGEventRef = msg_send![event, CGEvent];
+    // The event can name the receiving window even when its native resize
+    // grip lies outside the window's rectangular bounds.
+    let window_id = (!cg.is_null())
+        .then(|| CGEventGetIntegerValueField(cg, CG_MOUSE_EVENT_RECEIVING_WINDOW))
+        .and_then(|id| u32::try_from(id).ok())
+        .filter(|id| *id != 0)
+        .or_else(|| u32::try_from(number).ok().filter(|id| *id != 0));
+    let pid = (!cg.is_null())
+        .then(|| CGEventGetIntegerValueField(cg, CG_EVENT_TARGET_UNIX_PROCESS_ID))
+        .and_then(|pid| pid_t::try_from(pid).ok())
+        .filter(|pid| *pid > 0);
+    MouseEventTarget { window_id, pid }
+}
+
+/// Construct, inspect and release an event without posting it or sending input.
+pub(crate) unsafe fn smoke_mouse_event_target() -> Result<(), String> {
+    let cg = CGEventCreateMouseEvent(ptr::null(), 1, CGPoint { x: 100.0, y: 100.0 }, 0);
+    if cg.is_null() {
+        return Err("could not create an unposted mouse-event probe".into());
+    }
+    CGEventSetIntegerValueField(cg, 91, 100002); // geometric window underneath
+    CGEventSetIntegerValueField(cg, CG_MOUSE_EVENT_RECEIVING_WINDOW, 100001);
+    CGEventSetIntegerValueField(cg, CG_EVENT_TARGET_UNIX_PROCESS_ID, 12345);
+    let event: id = msg_send![class!(NSEvent), eventWithCGEvent: cg];
+    let result = if event == nil {
+        Err("could not wrap an unposted mouse event".into())
+    } else {
+        let target = mouse_event_target(event);
+        if target.window_id == Some(100001) && target.pid == Some(12345) {
+            Ok(())
+        } else {
+            Err("resize targeting selected the geometric window behind its receiver".into())
+        }
+    };
+    CFRelease(cg as CFTypeRef);
+    result
+}
+
+pub(crate) fn pointer_window(
+    snapshots: &[CGWindowSnapshot],
+    cursor: (f64, f64),
+    target: MouseEventTarget,
+    own_pid: pid_t,
+    tracked: impl Fn(&CGWindowSnapshot) -> bool,
+) -> Option<&CGWindowSnapshot> {
+    if let Some(id) = target.window_id {
+        // An explicit untracked/vanished target must not fall through to a
+        // different window underneath it. Manager eligibility is checked later.
+        return snapshots
+            .iter()
+            .find(|s| s.window_id == id && s.owner_pid != own_pid);
+    }
+    snapshots.iter().find(|s| {
+        if s.owner_pid == own_pid || target.pid.is_some_and(|pid| pid != s.owner_pid) {
+            return false;
+        }
+        // Preserve front-to-back order, including untracked occluding windows.
+        // Only tracked owners get the narrow native resize-grip fallback.
+        let margin = if tracked(s) { 6.0 } else { 0.0 };
+        cursor.0 >= s.frame.x - margin
+            && cursor.0 < s.frame.x + s.frame.width + margin
+            && cursor.1 >= s.frame.y - margin
+            && cursor.1 < s.frame.y + s.frame.height + margin
+    })
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) struct DisplayTopologyFingerprint {
     pub(crate) screens: Vec<(u32, [i64; 4], [i64; 4])>,
@@ -873,6 +951,165 @@ mod on_screen_window_tests {
             title: Some(title.to_string()),
             frame,
         }
+    }
+
+    #[test]
+    fn native_resize_grips_keep_the_front_owner_over_a_window_underneath() {
+        let front = Frame {
+            x: 100.0,
+            y: 100.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        let back = Frame {
+            x: 0.0,
+            y: 0.0,
+            width: 1000.0,
+            height: 700.0,
+        };
+        let windows = [
+            snapshot(42, 11, "front", front),
+            snapshot(43, 22, "back", back),
+        ];
+        for cursor in [
+            (99.0, 150.0),
+            (401.0, 150.0),
+            (200.0, 99.0),
+            (200.0, 301.0),
+            (99.0, 99.0),
+            (401.0, 99.0),
+            (99.0, 301.0),
+            (401.0, 301.0),
+        ] {
+            assert_eq!(
+                pointer_window(&windows, cursor, MouseEventTarget::default(), 99, |_| true)
+                    .map(|s| s.window_id),
+                Some(42),
+                "resize grip {cursor:?}"
+            );
+        }
+        assert_eq!(
+            pointer_window(
+                &windows,
+                (90.0, 150.0),
+                MouseEventTarget::default(),
+                99,
+                |_| true
+            )
+            .map(|s| s.window_id),
+            Some(43)
+        );
+    }
+
+    #[test]
+    fn mouse_recipient_beats_geometric_overlap_and_never_falls_through() {
+        let frame = Frame {
+            x: 100.0,
+            y: 100.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        let windows = [
+            snapshot(42, 11, "front", frame),
+            snapshot(43, 22, "back", frame),
+        ];
+        // The event can legitimately target either overlapping owner; a click
+        // on the lower owner's exposed area must not be stolen by grip padding.
+        for owner in [42, 43] {
+            let target = MouseEventTarget {
+                window_id: Some(owner),
+                pid: None,
+            };
+            assert_eq!(
+                pointer_window(&windows, (90.0, 150.0), target, 99, |_| true).map(|s| s.window_id),
+                Some(owner)
+            );
+        }
+        let vanished = MouseEventTarget {
+            window_id: Some(1234),
+            pid: None,
+        };
+        assert!(pointer_window(&windows, (150.0, 150.0), vanished, 99, |_| true).is_none());
+    }
+
+    #[test]
+    fn pointer_fallback_preserves_occlusion_and_target_process() {
+        let frame = Frame {
+            x: 100.0,
+            y: 100.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        let windows = [
+            snapshot(42, 11, "untracked occluder", frame),
+            snapshot(43, 22, "tracked", frame),
+        ];
+        let tracked = |s: &CGWindowSnapshot| s.window_id == 43;
+        assert_eq!(
+            pointer_window(
+                &windows,
+                (150.0, 150.0),
+                MouseEventTarget::default(),
+                99,
+                tracked
+            )
+            .map(|s| s.window_id),
+            Some(42)
+        );
+        assert_eq!(
+            pointer_window(
+                &windows,
+                (99.0, 150.0),
+                MouseEventTarget::default(),
+                99,
+                tracked
+            )
+            .map(|s| s.window_id),
+            Some(43)
+        );
+        let target = MouseEventTarget {
+            window_id: None,
+            pid: Some(22),
+        };
+        assert_eq!(
+            pointer_window(&windows, (150.0, 150.0), target, 99, tracked).map(|s| s.window_id),
+            Some(43)
+        );
+        let absent = MouseEventTarget {
+            window_id: None,
+            pid: Some(33),
+        };
+        assert!(pointer_window(&windows, (150.0, 150.0), absent, 99, tracked).is_none());
+    }
+
+    #[test]
+    fn own_panels_cannot_become_native_interaction_owners() {
+        let frame = Frame {
+            x: 100.0,
+            y: 100.0,
+            width: 300.0,
+            height: 200.0,
+        };
+        let windows = [
+            snapshot(42, 99, "own panel", frame),
+            snapshot(43, 22, "owner", frame),
+        ];
+        assert_eq!(
+            pointer_window(
+                &windows,
+                (150.0, 150.0),
+                MouseEventTarget::default(),
+                99,
+                |_| true
+            )
+            .map(|s| s.window_id),
+            Some(43)
+        );
+        let own = MouseEventTarget {
+            window_id: Some(42),
+            pid: None,
+        };
+        assert!(pointer_window(&windows, (150.0, 150.0), own, 99, |_| true).is_none());
     }
 
     #[test]
@@ -2337,7 +2574,15 @@ unsafe extern "C" {
         mode: CFStringRef,
     );
     pub(crate) fn CGEventCreate(source: *const c_void) -> CGEventRef;
+    fn CGEventCreateMouseEvent(
+        source: *const c_void,
+        event_type: u32,
+        position: CGPoint,
+        button: u32,
+    ) -> CGEventRef;
+    fn CGEventSetIntegerValueField(event: CGEventRef, field: u32, value: i64);
     pub(crate) fn CGEventGetLocation(event: CGEventRef) -> CGPoint;
+    fn CGEventGetIntegerValueField(event: CGEventRef, field: u32) -> i64;
 
     pub(crate) fn CGWindowListCopyWindowInfo(option: u32, relativeToWindow: u32) -> CFArrayRef;
     pub(crate) fn CGDisplayCreateUUIDFromDisplayID(display: u32) -> CFUUIDRef;

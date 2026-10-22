@@ -5,9 +5,10 @@ use crate::model::Frame;
 use crate::native::SLSMainConnectionID;
 use cocoa::foundation::{NSPoint, NSRect, NSSize};
 use libc::c_void;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex, OnceLock};
+use std::time::{Duration, Instant};
 
 type Notify = unsafe extern "C" fn(u32, *const c_void, usize, *mut c_void);
 type Register = unsafe extern "C" fn(Notify, u32, *mut c_void) -> i32;
@@ -22,6 +23,10 @@ struct API {
 static API_INSTANCE: OnceLock<Option<API>> = OnceLock::new();
 static WATCHED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
 static LEAVING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
+// A stale on-screen snapshot can include the owner throughout its genie
+// animation. Share this gate with AppKit repaint and server registration.
+static SUPPRESSED: LazyLock<Mutex<HashMap<u32, Instant>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 static QUEUED: AtomicBool = AtomicBool::new(false);
 static REORDER: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 static MOVED: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
@@ -106,17 +111,50 @@ pub(crate) unsafe fn observe_session() {
 
 pub(crate) unsafe fn watch(ids: HashSet<u32>) {
     let watched = WATCHED.get_or_init(|| Mutex::new(HashSet::new()));
-    let mut current = watched.lock().unwrap();
-    if *current == ids {
-        return;
-    }
+    let added: Vec<_> = {
+        let mut current = watched.lock().unwrap();
+        if *current == ids {
+            return;
+        }
+        let added = ids.difference(&current).copied().collect();
+        *current = ids;
+        added
+    };
+    // Do not hold WATCHED across a native call that can deliver notifications.
     if let Some(api) = api() {
-        let added: Vec<_> = ids.difference(&current).copied().collect();
         if !added.is_empty() {
             let _ = (api.request)(SLSMainConnectionID(), added.as_ptr(), added.len() as i32);
         }
     }
-    *current = ids;
+}
+
+pub(crate) fn is_leaving(id: u32) -> bool {
+    let mut suppressed = SUPPRESSED.lock().unwrap();
+    suppressed.retain(|_, until| *until > Instant::now());
+    suppressed.contains_key(&id)
+}
+
+pub(crate) unsafe fn owner_leaving(id: u32) {
+    SUPPRESSED
+        .lock()
+        .unwrap()
+        .insert(id, Instant::now() + Duration::from_secs(1));
+    // Commit order-out on the notification thread, before dispatching AppKit
+    // destruction. Removal serializes against every server-motion write.
+    crate::companion_motion::suspend(id);
+    LEAVING.lock().unwrap().push(id);
+    queue_delivery();
+}
+
+pub(crate) fn owner_restored(id: u32) {
+    SUPPRESSED.lock().unwrap().remove(&id);
+    LEAVING.lock().unwrap().retain(|owner| *owner != id);
+}
+
+unsafe fn queue_delivery() {
+    if !QUEUED.swap(true, Ordering::AcqRel) {
+        dispatch_async_f(dispatch_get_main_queue(), std::ptr::null_mut(), deliver);
+    }
 }
 
 unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *mut c_void) {
@@ -128,10 +166,14 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
         return;
     }
     let id = (data as *const u32).read_unaligned();
-    let relevant = WATCHED
-        .get()
-        .and_then(|w| w.try_lock().ok())
-        .is_some_and(|w| w.contains(&id));
+    let relevant = WATCHED.get().is_some_and(|watched| {
+        if matches!(event, 816 | 1326) {
+            // Movement can retry; dropping minimize-start loses its timing.
+            watched.lock().unwrap().contains(&id)
+        } else {
+            watched.try_lock().is_ok_and(|w| w.contains(&id))
+        }
+    });
     if !relevant {
         return;
     }
@@ -153,11 +195,9 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
         }
         MOVED.lock().unwrap().insert(id);
     }
-    if matches!(event, 816 | 1326)
-        && let Ok(mut leaving) = LEAVING.lock()
-    {
-        crate::companion_motion::suspend(id);
-        leaving.push(id);
+    if matches!(event, 816 | 1326) {
+        owner_leaving(id);
+        return;
     }
     if event == 808 {
         if crate::companion_motion::reorder(id) {
@@ -165,9 +205,7 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
         }
         REORDER.lock().unwrap().insert(id);
     }
-    if !QUEUED.swap(true, Ordering::AcqRel) {
-        dispatch_async_f(dispatch_get_main_queue(), std::ptr::null_mut(), deliver);
-    }
+    queue_delivery();
 }
 
 extern "C" fn deliver(_: *mut c_void) {
@@ -178,4 +216,17 @@ extern "C" fn deliver(_: *mut c_void) {
     crate::events::with_manager(|manager| unsafe {
         manager.window_server_decorations_changed(&ids, &reorder, &moved);
     });
+}
+
+/// Inject the production callback only for a panel owned by the smoke process.
+/// The caller never minimizes a real application or runs a Dock animation.
+pub(crate) unsafe fn smoke_minimize_start(owner: u32) {
+    watch(HashSet::from([owner]));
+    notify(
+        816,
+        std::ptr::from_ref(&owner).cast(),
+        4,
+        std::ptr::null_mut(),
+    );
+    watch(HashSet::new());
 }

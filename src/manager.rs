@@ -256,27 +256,34 @@ impl WindowManager {
         }
     }
 
-    pub(crate) unsafe fn begin_decoration_interaction(&self, cursor: (f64, f64)) {
+    pub(crate) unsafe fn begin_decoration_interaction(
+        &self,
+        cursor: (f64, f64),
+        target: MouseEventTarget,
+    ) -> Option<u32> {
         if crate::mission_control::active() {
-            return;
+            return None;
         }
-        let hit = cg_window_snapshots().into_iter().find(|s| {
-            s.owner_pid != std::process::id() as i32
-                && cursor.0 >= s.frame.x
-                && cursor.0 < s.frame.x + s.frame.width
-                && cursor.1 >= s.frame.y
-                && cursor.1 < s.frame.y + s.frame.height
-        });
-        let owner = hit.and_then(|s| {
+        let snapshots = cg_window_snapshots();
+        let tracked = |s: &CGWindowSnapshot| {
             self.floating_inventory
                 .iter()
                 .chain(self.windows.iter())
-                .find(|w| w.window_id == Some(s.window_id) && w.pid == s.owner_pid)
-                .and_then(|w| w.window_id)
-        });
+                .any(|w| w.window_id == Some(s.window_id) && w.pid == s.owner_pid)
+        };
+        let owner = pointer_window(
+            &snapshots,
+            cursor,
+            target,
+            std::process::id() as i32,
+            tracked,
+        )
+        .filter(|s| tracked(s))
+        .map(|s| s.window_id);
         crate::companion_motion::interact(owner);
         self.decorations.borrow_mut().sync_focus();
         self.redraw_tab_focus_from_cache();
+        owner
     }
 
     pub(crate) unsafe fn refresh_decorations_passive(&self) {
@@ -1682,6 +1689,8 @@ impl WindowManager {
                 "AXWindowCreated",
                 "AXApplicationHidden",
                 "AXApplicationShown",
+                "AXWindowMiniaturized",
+                "AXWindowDeminiaturized",
             ] {
                 registered |= AXObserverAddNotification(
                     observer,
@@ -2124,7 +2133,11 @@ impl WindowManager {
         }
     }
 
-    pub(crate) unsafe fn begin_split_resize(&mut self, cursor: (f64, f64)) -> bool {
+    pub(crate) unsafe fn begin_split_resize(
+        &mut self,
+        cursor: (f64, f64),
+        interaction_owner: Option<u32>,
+    ) -> bool {
         if self.paused || self.external_window_drag.enforcement_suspended() {
             return false;
         }
@@ -2132,7 +2145,14 @@ impl WindowManager {
 
         let screens = screen_infos();
         let groups = build_screen_groups(&screens, &self.windows);
-        let Some(focused_key) = self.focused.as_ref().map(ManagedWindow::key) else {
+        // A remembered tiled selection may be underneath a floating resize.
+        // Only the actual pointer recipient can start a split-divider session.
+        let Some(interacted_key) = self
+            .windows
+            .iter()
+            .find(|w| w.window_id.is_some() && w.window_id == interaction_owner)
+            .map(ManagedWindow::key)
+        else {
             return false;
         };
 
@@ -2144,7 +2164,7 @@ impl WindowManager {
                 roots
                     .iter()
                     .enumerate()
-                    .find(|(_, root)| split_tree_keys(root).contains(&focused_key))
+                    .find(|(_, root)| split_tree_keys(root).contains(&interacted_key))
             }) else {
                 continue;
             };

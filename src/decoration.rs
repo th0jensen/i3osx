@@ -207,7 +207,6 @@ struct WindowDecoration {
 pub(crate) struct Decorations {
     windows: HashMap<WindowKey, WindowDecoration>,
     next_token: u64,
-    leaving: HashMap<u32, std::time::Instant>,
 }
 
 impl Decorations {
@@ -325,14 +324,12 @@ impl Decorations {
         );
         let keys: HashSet<_> = specs.iter().map(|s| s.owner.key()).collect();
         self.windows.retain(|key, _| keys.contains(key));
-        self.leaving
-            .retain(|_, until| *until > std::time::Instant::now());
         for mut spec in specs {
             let Some(owner_id) = spec.owner.window_id else {
                 continue;
             };
             spec.focused = crate::companion_motion::is_active(owner_id);
-            if self.leaving.contains_key(&owner_id) {
+            if crate::window_events::is_leaving(owner_id) {
                 continue;
             }
             if !spec.focused {
@@ -420,10 +417,6 @@ impl Decorations {
 
     pub(crate) fn window_leaving(&mut self, id: u32) {
         self.windows.retain(|key, _| key.window_id != Some(id));
-        self.leaving.insert(
-            id,
-            std::time::Instant::now() + std::time::Duration::from_secs(1),
-        );
     }
 
     pub(crate) fn describe(&self) -> Vec<String> {
@@ -1414,6 +1407,7 @@ extern "C" fn geometry_committed(context: *mut libc::c_void) {
 /// focus, preference, panel ordering, or on-screen input is changed by this probe.
 /// Also exercise move/resize on these hidden companion panels, never their owner.
 pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
+    smoke_mouse_event_target()?;
     let spec = DecorationSpec {
         owner: owner.clone(),
         floating: true,
@@ -1501,7 +1495,12 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
     crate::companion_motion::confirm_native_focus(None);
     for phase in 0..9 {
         match phase {
-            1 => crate::companion_motion::interact(key.window_id),
+            1 => {
+                crate::companion_motion::interact(key.window_id);
+                // A notification naming a window behind a held native resize
+                // must not take the pointer owner's active border/title.
+                crate::companion_motion::confirm_native_focus(auxiliary_key.window_id);
+            }
             2 => {
                 crate::companion_motion::release_interaction();
                 crate::companion_motion::focus(None);

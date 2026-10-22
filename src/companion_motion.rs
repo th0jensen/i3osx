@@ -147,7 +147,7 @@ pub(crate) fn forget_resting_stack(ring: u32) {
 }
 
 unsafe fn rest_owner(owner: u32, motion: &mut Motion, refresh: bool) {
-    if crate::mission_control::active() {
+    if crate::mission_control::active() || crate::window_events::is_leaving(owner) {
         return;
     }
     let mut cached = RESTING_STACKS.lock().unwrap();
@@ -387,18 +387,9 @@ pub(crate) unsafe fn register(
     {
         return;
     }
-    if crate::mission_control::active() {
+    if crate::mission_control::active() || crate::window_events::is_leaving(owner) {
         // Covers an AppKit update that began before the entry notification.
-        if let Some(api) = api() {
-            let tx = (api.create)(SLSMainConnectionID());
-            if !tx.is_null() {
-                for s in Some(ring).into_iter().chain(title) {
-                    (api.order)(tx, s.id, 0, 0);
-                }
-                (api.commit)(tx, 0);
-                CFRelease(tx);
-            }
-        }
+        hide_surfaces(ring, title);
         return;
     }
     let mut motion = Motion {
@@ -414,6 +405,11 @@ pub(crate) unsafe fn register(
         ordered_at: None,
     };
     let mut windows = WINDOWS.lock().unwrap();
+    // Minimize may have begun while registration waited for an in-flight move.
+    if crate::window_events::is_leaving(owner) {
+        hide_surfaces(ring, title);
+        return;
+    }
     if !is_active(owner) {
         rest_owner(owner, &mut motion, false);
     }
@@ -432,9 +428,23 @@ pub(crate) fn remove(owner: u32, ring: u32) -> Option<Frame> {
     None
 }
 
-pub(crate) fn suspend(owner: u32) {
-    if let Ok(mut windows) = WINDOWS.try_lock() {
-        windows.remove(&owner);
+unsafe fn hide_surfaces(ring: Surface, title: Option<Surface>) {
+    if let Some(api) = api() {
+        let tx = (api.create)(SLSMainConnectionID());
+        if !tx.is_null() {
+            for s in Some(ring).into_iter().chain(title) {
+                (api.order)(tx, s.id, 0, 0);
+            }
+            (api.commit)(tx, 0);
+            CFRelease(tx);
+        }
+    }
+}
+
+pub(crate) unsafe fn suspend(owner: u32) {
+    let mut windows = WINDOWS.lock().unwrap();
+    if let Some(motion) = windows.remove(&owner) {
+        hide_surfaces(motion.ring, motion.title);
     }
 }
 
@@ -721,6 +731,7 @@ pub(crate) unsafe fn smoke_independent_tracking(
     impl Drop for Cleanup {
         fn drop(&mut self) {
             PROBE_MODE.store(0, Ordering::Relaxed);
+            crate::window_events::owner_restored(self.owner);
             remove(self.owner, self.ring);
             forget_resting_stack(self.ring);
             wake();
@@ -898,6 +909,45 @@ pub(crate) unsafe fn smoke_independent_tracking(
         }
         std::thread::sleep(Duration::from_millis(1));
     }
+    // Keep main blocked: the minimize-start callback must hide both surfaces
+    // and stop tracking before AppKit destruction or a refresh can run.
+    crate::window_events::smoke_minimize_start(owner);
+    if rendered_frame(owner).is_some() {
+        return Err("minimize-start left its owner in the motion registry".into());
+    }
+    register(owner, last, ring, Some(title), true); // stale in-flight repaint
+    follow(owner);
+    reorder(owner);
+    if rendered_frame(owner).is_some() {
+        return Err("minimize-start allowed a stale repaint to resume tracking".into());
+    }
+    let before = PROBE_SAMPLES.load(Ordering::Relaxed);
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while smoke_ranks(owner, ring.id, title.id)[..2]
+        .iter()
+        .any(Option::is_some)
+    {
+        if Instant::now() >= deadline {
+            return Err("minimize-start left companions ordered in while main was blocked".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    if PROBE_SAMPLES.load(Ordering::Relaxed) != before {
+        return Err("minimize-start continued owner sampling".into());
+    }
+    crate::window_events::owner_restored(owner);
+    register(owner, last, ring, Some(title), true);
+    wake();
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while !smoke_order(owner, ring.id, title.id) {
+        if Instant::now() >= deadline {
+            return Err("restore did not clear minimize suppression".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    eprintln!(
+        "i3osx: minimize-start probe hid both surfaces before main delivery; stale repaint blocked; restore passed"
+    );
     Ok(last)
 }
 
@@ -1034,7 +1084,7 @@ pub(crate) unsafe fn smoke_read_paths(owner: u32) -> String {
 mod tests {
     use super::*;
     #[test]
-    fn pointer_focus_survives_drag_and_mouse_up_until_fresh_native_confirmation() {
+    fn pointer_focus_survives_drag_resize_and_mouse_up_until_fresh_native_confirmation() {
         confirm_native_focus(Some(7));
         assert_eq!(presentation_owner(Some(7)), Some(7));
         interact(Some(9));
@@ -1042,6 +1092,9 @@ mod tests {
         focus(Some(10));
         assert!(is_active(9));
         assert!(!is_active(10));
+        confirm_native_focus(Some(7)); // a different native owner while the resize is held
+        assert!(is_active(9));
+        assert_eq!(presentation_owner(Some(7)), Some(9));
         release_interaction();
         assert!(is_active(9));
         assert_eq!(presentation_owner(Some(7)), Some(9));
