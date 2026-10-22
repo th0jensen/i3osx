@@ -26,6 +26,7 @@ pub(crate) struct DecorationConfig {
     pub(crate) title_height_points: f64,
     pub(crate) border_width_points: f64,
     pub(crate) border_overlap_points: f64,
+    pub(crate) square_client_corners: bool,
 }
 
 impl Default for DecorationConfig {
@@ -36,6 +37,7 @@ impl Default for DecorationConfig {
             title_height_points: 22.0,
             border_width_points: 2.0,
             border_overlap_points: 0.0,
+            square_client_corners: false,
         }
     }
 }
@@ -371,6 +373,17 @@ mod config_tests {
         let config: AppConfig =
             toml::from_str("[general]\nghostty_toggle_script = '/tmp/toggle'").unwrap();
         assert!(config.decorations.enabled);
+        assert!(!config.decorations.square_client_corners);
+    }
+
+    #[test]
+    fn square_client_corners_require_separate_explicit_opt_in() {
+        let config: AppConfig =
+            toml::from_str("[decorations]\nsquare_client_corners = true").unwrap();
+        assert!(config.decorations.square_client_corners);
+        let saved = toml::to_string(&config).unwrap();
+        assert!(!saved.contains("titlebar_mode"));
+        assert!(!saved.contains("corner_mode"));
     }
 
     #[test]
@@ -416,6 +429,7 @@ mod config_tests {
         "#,
         )
         .unwrap();
+        assert!(!config.decorations.square_client_corners);
         let saved = toml::to_string(&config).unwrap();
         for key in [
             "titlebar_mode",

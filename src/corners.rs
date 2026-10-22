@@ -1,5 +1,4 @@
-//! Restore journals left by the retired Design C corner experiment.
-//! Design B never applies a global preference override.
+//! Optional square client corners, separate from Design B's external chrome.
 //! Retain the journal's original property-list type and absence when restoring.
 use crate::config::app_support_dir;
 use cocoa::base::{id, nil};
@@ -9,6 +8,7 @@ use core_foundation::string::CFStringRef;
 use objc::{class, msg_send, sel, sel_impl};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
+use std::io::Write;
 use std::os::fd::AsRawFd;
 use std::path::PathBuf;
 
@@ -72,9 +72,47 @@ impl CornerPreference {
         Ok(())
     }
 
-    pub(crate) unsafe fn recover(&mut self) {
-        if let Err(error) = self.acquire().and_then(|_| self.restore_owned()) {
-            eprintln!("i3osx: corner recovery: {error}");
+    pub(crate) unsafe fn reconcile(&mut self, enabled: bool) {
+        let result = (|| {
+            self.acquire()?;
+            if !enabled {
+                return self.restore_owned();
+            }
+            let applied = square_value()?;
+            if self.path.exists() {
+                let journal: Journal =
+                    serde_json::from_slice(&fs::read(&self.path).map_err(|e| e.to_string())?)
+                        .map_err(|e| format!("invalid journal retained: {e}"))?;
+                if journal.version == 1
+                    && journal.applied == applied
+                    && read_value()? == Some(applied.clone())
+                {
+                    return Ok(());
+                }
+                self.restore_owned()?;
+            }
+            let journal = Journal {
+                version: 1,
+                original: read_value()?,
+                applied: applied.clone(),
+            };
+            let staging = self.path.with_extension("staging");
+            let mut file = File::create(&staging).map_err(|e| e.to_string())?;
+            file.write_all(&serde_json::to_vec_pretty(&journal).map_err(|e| e.to_string())?)
+                .and_then(|_| file.sync_all())
+                .map_err(|e| e.to_string())?;
+            fs::rename(&staging, &self.path).map_err(|e| e.to_string())?;
+            File::open(self.path.parent().unwrap())
+                .and_then(|dir| dir.sync_all())
+                .map_err(|e| e.to_string())?;
+            write_value(Some(&applied))?;
+            eprintln!(
+                "i3osx: square client corners enabled globally (0.5); apps pick this up when reopened; native chrome retained; no apps restarted"
+            );
+            Ok(())
+        })();
+        if let Err(error) = result {
+            eprintln!("i3osx: corner preference: {error}");
         }
     }
 
@@ -157,16 +195,28 @@ unsafe fn read_value() -> Result<Option<Vec<u8>>, String> {
     encoded.map(Some)
 }
 
-pub(crate) unsafe fn smoke_status() -> Result<String, String> {
-    if app_support_dir()
-        .join("corner-preference-journal.json")
-        .exists()
-    {
+unsafe fn square_value() -> Result<Vec<u8>, String> {
+    let number: id = msg_send![class!(NSNumber), numberWithDouble: 0.5_f64];
+    encode(number)
+}
+
+pub(crate) unsafe fn smoke_status(enabled: bool) -> Result<String, String> {
+    let path = app_support_dir().join("corner-preference-journal.json");
+    if enabled {
+        let journal: Journal = serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
+            .map_err(|e| e.to_string())?;
+        let applied = square_value()?;
+        if journal.version != 1 || journal.applied != applied || read_value()? != Some(applied) {
+            return Err("square client corner preference/journal mismatch".into());
+        }
+        return Ok("Design B native controls; global client corner radius=0.5 journal=verified; apps need reopening".into());
+    }
+    if path.exists() {
         return Err(
-            "retired corner override still has an ownership journal; inspect recovery logs".into(),
+            "disabled corner override still has an ownership journal; inspect recovery logs".into(),
         );
     }
-    Ok("Design B: native corners; no owned override journal".into())
+    Ok("Design B: no owned client corner override".into())
 }
 
 unsafe fn write_value(encoded: Option<&[u8]>) -> Result<(), String> {

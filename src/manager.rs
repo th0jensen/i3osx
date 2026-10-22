@@ -650,7 +650,7 @@ impl WindowManager {
         let config = load_config();
         let state = load_state();
         let mut corners = CornerPreference::new();
-        corners.recover();
+        corners.reconcile(config.decorations.square_client_corners);
         let floating_groups = state
             .floating_groups
             .iter()
@@ -1782,7 +1782,8 @@ impl WindowManager {
 
     pub(crate) unsafe fn reload_config(&mut self) {
         self.config = load_config();
-        self.corners.recover();
+        self.corners
+            .reconcile(self.config.decorations.square_client_corners);
         self.decorations.borrow_mut().clear();
         self.bottom_padding = crate::spacebar::reload();
         eprintln!("i3osx: reloaded config from {}", config_path().display());

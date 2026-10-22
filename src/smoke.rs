@@ -66,7 +66,10 @@ pub(crate) unsafe fn run() -> Result<(), String> {
         floating.len(),
         clients
     );
-    println!("smoke: {}", corners::smoke_status()?);
+    println!(
+        "smoke: {}",
+        corners::smoke_status(config.decorations.square_client_corners)?
+    );
     if let Some(id) = owner.window_id {
         let start = std::time::Instant::now();
         let mut reads = 0;
