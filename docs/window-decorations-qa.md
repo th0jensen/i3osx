@@ -1,12 +1,12 @@
 # Window decorations: Design B and QA
 
-Branch: `feature/i3-window-decorations`. Current runtime: `c674cf1`.
+Branch: `feature/i3-window-decorations`. Current runtime: `1609277`.
 
 The current direction is fully Design B: an external i3 title and square outline around native client chrome. Native headings, toolbars, controls, shadows and client corners remain native. The previous Design C title-coverage and global-corner application paths are removed. Existing config files still load, but `titlebar_mode`, `native_titlebar_height`, `corner_mode` and `corner_radius_points` are retired and ignored. They cannot enable native coverage or a corner override.
 
 ## Stacking
 
-Both active and inactive border/title companions match their owner’s WindowServer level and sublevel and order above it. Active chrome no longer uses level 501. The top tab row is level 4 and its input guard level 5, down from 502/503. The status bar stays at 502 as requested. Mission Control still hides floating decorations and screen tab panels, pauses geometry sampling and restores retained state on exit. Real Cmd-Tab and overview animation acceptance remains user-led.
+Both active and inactive border/title companions use the exact owner WindowServer level. Active companions use owner sublevel + 1 (saturating at the integer limit), keeping them above repeated native drag raises without a higher window level. Inactive companions return to the owner’s exact sublevel and relative order. Active chrome no longer uses level 501. The top tab row is level 4 and its input guard level 5, down from 502/503. The status bar stays at 502 as requested. Mission Control still hides floating decorations and screen tab panels, pauses geometry sampling and restores retained state on exit. Real Cmd-Tab and overview animation acceptance remains user-led.
 
 ## Ordinary floating windows and clients
 
@@ -18,11 +18,15 @@ Discovery examines `AXWindows` and attached `AXSheets` / direct window children,
 
 ## Movement, focus and culling
 
-Native movement notifications sample fresh single-window server geometry inline. A mutex serializes the complete read/write with a user-interactive fallback worker, preventing old samples from rewinding newer ones. The active owner is sampled up to 120 Hz during a gesture, with idle order checks every 100 ms. Both companion positions and owner-relative strata/order commit together; only our own surfaces are moved. AppKit handles drawing, resizing, lifecycle and cached-origin reconciliation at handoff.
+Native movement notifications sample fresh single-window server geometry inline. A mutex serializes the complete read/write with a user-interactive fallback worker, preventing old samples from rewinding newer ones. The active owner is sampled up to 120 Hz during a gesture, with idle order checks every 100 ms. Both companion positions and the current owner-relative level/sublevel/order commit together; only our own surfaces are moved. AppKit handles drawing, resizing, lifecycle and cached-origin reconciliation at handoff.
 
 Focus reconciliation first resolves the actual focused control’s containing window, with app focused/main-window fallback, then matches it to the discovered native identity. Focused-control notifications update cached chrome without full discovery. This lets Settings/About-style auxiliary borders follow real focus even if the app’s focused-window attribute still names a document. Mouse-down immediately repaints cached border/title focus. Pointer ownership drives tracking and appearance through dragging; release retains it until fresh native focus is read. Cached pre-drag focus cannot immediately revive the previous window, and background-app AX focus events are ignored. This does not send native focus commands for content clicks or add AX discovery to the motion path.
 
 Inactive owners stop geometry/stack sampling after a main-thread owner-relative reconciliation. Their title, style, visibility and lifecycle monitoring remain. Activation resynchronizes geometry. Overview entry hides registered surfaces through the server, cancels pending managed geometry and blocks recreation until exit. No GPU reduction or visual latency value was measured.
+
+## Tiled browser versus floating Settings focus
+
+The selected tiled window is retained for layout and keyboard navigation even while a floating client is focused. That selection no longer implies active tab styling. Both top tabs and floating borders now use the same presentation owner: the pointer target during interaction/release handoff, otherwise the actual native focus. Focusing Browser Settings dims the remembered browser tab; returning to the browser restores it. Pointer-down and auxiliary focus callbacks repaint cached tab state without floating-geometry reconciliation or full discovery. A regression covers remembered browser selection while Settings has focus, and the existing handoff test also checks presentation-owner identity.
 
 ## Configuration
 
@@ -57,17 +61,17 @@ just smoke
 just status
 ```
 
-120 tests, formatting and both builds pass. Signed preflight and installed smoke pass. Probes check hidden title drawing and five focus-color phases across an ordinary window and a border-only dialog, including gaining and losing active state without adding a title, 32 hidden move/resize steps, 64 paired direct moves and AppKit handoff, and 16 main-blocked inline/idle owner-relative hierarchy cases. A simulated system surface at 101 must cover both companions and top tabs; the status probe stays 502. Inactive relative-order reconciliation allows AppKit presentation to settle. Culling and isolated overview hide/pause/restore pass.
+121 tests, formatting and both builds pass. Signed preflight and installed smoke pass. Probes check hidden title drawing and five focus-color phases across an ordinary window and a border-only dialog, including gaining and losing active state without adding a title, 32 hidden move/resize steps, 64 paired direct moves and AppKit handoff, and 16 main-blocked inline/idle owner-relative hierarchy cases. A simulated system surface at 101 must cover both companions and top tabs; the status probe stays 502. Inactive relative-order reconciliation allows AppKit presentation to settle. Culling and isolated overview hide/pause/restore pass.
 
 Only the probes’ own invisible windows are manipulated. No user app is clicked, focused, moved, resized or restarted; no real Mission Control or app switcher is invoked. The temporary signed diagnostic copies verify geometry correctness, not end-to-end foreign-window dragging. Their execution-context sensitivity remains unresolved and recorded in `deployment-smoke.txt`.
 
-Latest inventory: one display, one tiled window, two floaters, zero border-only clients. Thus real client-window acceptance remains open despite passing classification/geometry tests. See [current evidence](evidence/design-b-client-windows.json), [deployment history](deployment-smoke.txt) and [HTML review](retromac-i3-window-decorations-review.html).
+Latest inventory: one display, one tiled window, four floaters, one border-only client. Read-only metadata identified Browser Settings as a separate client. Live drag and focus-switching acceptance remains user-led. See [current evidence](evidence/design-b-client-windows.json), [deployment history](deployment-smoke.txt) and [HTML review](retromac-i3-window-decorations-review.html).
 
 ## Manual acceptance
 
 - Use Cmd-Tab with a focused floater and verify no border/title clips it. Enter/exit Mission Control and check top tabs hide and restore. Status placement should be unchanged.
 - Trigger Caps Lock or another display-only indicator and confirm it has no border. Focus/unfocus Settings or About and check active/inactive colors. Open an alert, modal, preferences window and attached sheet in normal apps. Check one border per distinct surface, no extra heading, no forced movement, correct stacking and clean dismissal.
-- Click an inactive window and immediately drag; check immediate focus color, no previous-window flash at release and alignment under workload. Compare native dragging with the managed title.
+- Switch between the tiled browser and its floating Settings window: only the actually focused chrome should be active. Native Settings corners remain native in Design B; the outside frame should be square. Drag the client and confirm its border stays above it. Click an inactive window and immediately drag; check immediate focus color, no previous-window flash at release and alignment under workload. Compare native dragging with the managed title.
 - Check float/unfloat, groups, minimize/restore, hide/quit, Spaces/fullscreen and different displays. Reopen an app when convenient to observe restored native corners.
 
 `i3osx --inspect-client-windows` provides read-only role, identity, focus, size and eligibility metadata for the current inventory. It prints no window titles or document content and changes no native focus. It is diagnostic evidence, not visual QA.

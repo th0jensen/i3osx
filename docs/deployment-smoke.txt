@@ -4,10 +4,39 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified runtime: c674cf1dc379669d1f6767bdbeeae0a3324f8721
-Current verified deployment PID: 72331
+Current verified runtime: 160927748020ccd5ccc974fe01c55db584d0dbd3
+Current verified deployment PID: 74696
 
-Current indicator exclusion / auxiliary focus follow-up — c674cf1:
+Current drag priority / shared tab focus follow-up — 1609277:
+- User QA reopened native drag stacking and found Browser Settings active while
+  the browser stayed active. The tiled tab renderer used remembered selection,
+  while floating chrome used actual native/pointer focus. Both now share one
+  presentation owner; layout selection is retained independently of colors.
+- Pointer-down includes both tiled and floating owners and repaints cached tabs.
+  Auxiliary focus callbacks repaint them too, without full client discovery or
+  floating-frame reconciliation. Browser tab becomes inactive with Settings.
+- Active chrome keeps the exact owner window level, with owner sublevel + 1
+  (saturating), to stay above native drag raises. Inactive chrome retains exact
+  owner sublevel and relative ordering. No high active window-level band.
+- Strengthened 16-case server check requires actual active sublevel + 1 through
+  owner levels 0/3/8/19 and sublevels 0/17; synthetic system UI stays above both
+  companions and top tabs. 64-move handoff, culling, overview-state suppression,
+  inactive ordering and ordinary/auxiliary hidden focus-color checks still pass.
+- New tab regression covers a remembered tiled browser/split master losing
+  active styling to Settings, then restoring it when native focus returns.
+- just check: PASS (121 tests, formatting, debug/release builds). just render-
+  smoke, signed preflight, just install and installed just smoke: PASS.
+- Installed PID 74696 survives. Snapshot: 1 display, 1 tiled, 4 floating,
+  1 border-only client. Bounds reads 32/32, mean 30.7 microseconds/read only.
+- Read-only metadata identified the browser Settings client (900x552, standard
+  AX window, border-only) separately from the tiled browser. No user app was
+  clicked, moved, focused or restarted. Real drag/focus acceptance remains open.
+- Native client corner masks remain native per Design B; the external ring is
+  square. No new global corner override. Status/top-tab levels unchanged.
+- Backup: ~/Library/Application Support/i3osx/deployment-backups/20261022-230253-qa13-drag-priority-tab-focus
+
+Previous indicator exclusion / auxiliary focus follow-up — c674cf1:
+
 - Broad floating/non-movable eligibility admitted display-only indicators.
   Require native controls/actionable content, or an ordinary movable titled
   window. Floating title/movement alone does not qualify. Classification tests
