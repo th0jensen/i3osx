@@ -1342,23 +1342,9 @@ pub(crate) unsafe fn discover_frontmost_focus() -> Option<ManagedWindow> {
         return None;
     }
 
-    let mut value: CFTypeRef = ptr::null();
-    let focused_result =
-        AXUIElementCopyAttributeValue(app_ax, ax_string("AXFocusedWindow"), &mut value);
-    if focused_result != 0 || value.is_null() {
-        if !value.is_null() {
-            CFRelease(value);
-        }
-        value = ptr::null();
-        let _ = AXUIElementCopyAttributeValue(app_ax, ax_string("AXMainWindow"), &mut value);
-    }
+    let element = copy_focused_window(app_ax);
     CFRelease(app_ax as CFTypeRef);
-
-    if value.is_null() {
-        return None;
-    }
-
-    let element = value as AXUIElementRef;
+    let element = element?;
     let frame = ax_frame(element).unwrap_or_default();
     let app_display_name = app_name(app);
     let raw_title = ax_string_value(element, "AXTitle")
@@ -1380,6 +1366,52 @@ pub(crate) unsafe fn discover_frontmost_focus() -> Option<ManagedWindow> {
         manager_index: 0,
         decoration_only: is_auxiliary_window(element),
     })
+}
+
+/// Retained window for the actual focused control, then app window fallbacks.
+/// Auxiliary panels/sheets can own the control while AXFocusedWindow still
+/// names the document. Only focus reconciliation calls this, never drag sampling.
+pub(crate) unsafe fn copy_focused_window(app: AXUIElementRef) -> Option<AXUIElementRef> {
+    if let Some(mut current) = copy_ax_element(app, "AXFocusedUIElement") {
+        for _ in 0..12 {
+            if matches!(
+                ax_string_value(current, "AXRole").as_deref(),
+                Some("AXWindow" | "AXSheet" | "AXDialog" | "AXAlert")
+            ) {
+                return Some(current);
+            }
+            let parent = copy_ax_element(current, "AXParent");
+            if let Some(parent) = parent {
+                CFRelease(current as CFTypeRef);
+                current = parent;
+            } else {
+                let window = copy_ax_element(current, "AXWindow");
+                CFRelease(current as CFTypeRef);
+                if window.is_some() {
+                    return window;
+                }
+                current = ptr::null();
+                break;
+            }
+        }
+        if !current.is_null() {
+            CFRelease(current as CFTypeRef);
+        }
+    }
+    copy_ax_element(app, "AXFocusedWindow").or_else(|| copy_ax_element(app, "AXMainWindow"))
+}
+
+unsafe fn copy_ax_element(element: AXUIElementRef, attribute: &str) -> Option<AXUIElementRef> {
+    let mut value: CFTypeRef = ptr::null();
+    if AXUIElementCopyAttributeValue(element, ax_string(attribute), &mut value) != 0
+        || value.is_null()
+    {
+        if !value.is_null() {
+            CFRelease(value);
+        }
+        return None;
+    }
+    Some(value as AXUIElementRef)
 }
 
 pub(crate) unsafe fn discover_frontmost_window() -> Option<ManagedWindow> {
@@ -1404,12 +1436,95 @@ pub(crate) unsafe fn is_trackable_window(element: AXUIElementRef) -> bool {
         return false;
     }
 
-    decoration_window_kind(
+    let kind = decoration_window_kind(
         ax_string_value(element, "AXRole").as_deref(),
         ax_string_value(element, "AXSubrole").as_deref(),
         ax_bool(element, "AXModal").unwrap_or(false),
+    );
+    let Some(auxiliary) = kind else {
+        return false;
+    };
+    let native_controls = ["AXCloseButton", "AXDefaultButton", "AXCancelButton"]
+        .iter()
+        .any(|attr| ax_attribute_has_value(element, attr));
+    let movable = ax_attribute_settable(element, "AXPosition");
+    let titled = ax_string_value(element, "AXTitle").is_some_and(|title| !title.trim().is_empty());
+    if accepts_interactive_window(auxiliary, movable, titled, native_controls, false) {
+        return true;
+    }
+    accepts_interactive_window(
+        auxiliary,
+        movable,
+        titled,
+        native_controls,
+        has_actionable_window_content(element),
     )
-    .is_some()
+}
+
+fn accepts_interactive_window(
+    auxiliary: bool,
+    movable: bool,
+    titled: bool,
+    native_controls: bool,
+    actionable: bool,
+) -> bool {
+    native_controls || actionable || (!auxiliary && movable && titled)
+}
+
+unsafe fn has_actionable_window_content(window: AXUIElementRef) -> bool {
+    let mut pending = std::collections::VecDeque::from([(window, 0)]);
+    CFRetain(window as CFTypeRef);
+    let mut visited = 0;
+    let mut actionable = false;
+    while let Some((element, depth)) = pending.pop_front() {
+        visited += 1;
+        let role = ax_string_value(element, "AXRole");
+        if matches!(
+            role.as_deref(),
+            Some(
+                "AXButton"
+                    | "AXCheckBox"
+                    | "AXRadioButton"
+                    | "AXTextField"
+                    | "AXTextArea"
+                    | "AXComboBox"
+                    | "AXPopUpButton"
+                    | "AXSlider"
+                    | "AXIncrementor"
+            )
+        ) {
+            actionable = true;
+        }
+        if !actionable && depth < 4 && visited < 64 {
+            let mut children: CFTypeRef = ptr::null();
+            if AXUIElementCopyAttributeValue(element, ax_string("AXChildren"), &mut children) == 0
+                && !children.is_null()
+            {
+                for index in 0..CFArrayGetCount(children as CFArrayRef).min(64) {
+                    if visited + pending.len() >= 64 {
+                        break;
+                    }
+                    let child =
+                        CFArrayGetValueAtIndex(children as CFArrayRef, index) as AXUIElementRef;
+                    if !child.is_null() {
+                        CFRetain(child as CFTypeRef);
+                        pending.push_back((child, depth + 1));
+                    }
+                }
+            }
+            if !children.is_null() {
+                CFRelease(children);
+            }
+        }
+        CFRelease(element as CFTypeRef);
+        if actionable {
+            break;
+        }
+    }
+    for (element, _) in pending {
+        CFRelease(element as CFTypeRef);
+    }
+    actionable
 }
 
 // Some providers expose sheets as their own AX role; AppKit alerts usually
@@ -1552,6 +1667,24 @@ pub(crate) fn rule_action_for_window(
 #[cfg(test)]
 mod application_exclusion_tests {
     use super::*;
+
+    #[test]
+    fn display_only_indicators_are_excluded_without_excluding_settings_or_about_dialogs() {
+        // A title, role and nominal movement alone do not make a floating HUD
+        // interactive (e.g. a Caps Lock indicator). Size is not the criterion.
+        assert!(!accepts_interactive_window(
+            true, false, false, false, false
+        ));
+        assert!(!accepts_interactive_window(true, true, true, false, false));
+        assert!(!accepts_interactive_window(
+            false, false, true, false, false
+        ));
+        // Ordinary Settings, non-movable About with a close control, and a
+        // sheet/alert with actionable content all retain their borders.
+        assert!(accepts_interactive_window(false, true, true, false, false));
+        assert!(accepts_interactive_window(true, false, true, true, false));
+        assert!(accepts_interactive_window(true, false, false, false, true));
+    }
 
     #[test]
     fn dialogs_alerts_sheets_and_utilities_are_border_clients_while_menus_are_excluded() {

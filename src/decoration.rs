@@ -1190,47 +1190,74 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
     key.window_id = Some(u32::MAX - 20);
     let mut decorations = Decorations::default();
     decorations.windows.insert(key.clone(), decoration);
+    let mut auxiliary = owner.clone();
+    auxiliary.window_id = Some(u32::MAX - 21);
+    auxiliary.decoration_only = true;
+    let auxiliary_key = auxiliary.key();
+    let auxiliary_spec = DecorationSpec {
+        tabs: vec![auxiliary_key.clone()],
+        owner: auxiliary,
+        floating: true,
+        focused: false,
+    };
+    let auxiliary_bounds = geometry(owner.frame, None, 2.0, 0.0, true);
+    let mut auxiliary_decoration = WindowDecoration::new(2, &auxiliary_spec, auxiliary_bounds);
+    auxiliary_decoration.update(&auxiliary_spec, auxiliary_bounds, 2.0, 0, false);
+    decorations
+        .windows
+        .insert(auxiliary_key.clone(), auxiliary_decoration);
     crate::companion_motion::confirm_native_focus(None);
-    for phase in 0..4 {
+    for phase in 0..5 {
         match phase {
             1 => crate::companion_motion::interact(key.window_id),
             2 => {
                 crate::companion_motion::release_interaction();
                 crate::companion_motion::focus(None);
             }
-            3 => crate::companion_motion::confirm_native_focus(None),
+            3 => crate::companion_motion::confirm_native_focus(auxiliary_key.window_id),
+            4 => crate::companion_motion::confirm_native_focus(None),
             _ => {}
         }
         decorations.sync_focus();
-        let decoration = &decorations.windows[&key];
-        let focused = matches!(phase, 1 | 2);
-        let expected = if focused {
-            i3_focused_border()
-        } else {
-            i3_unfocused_border()
-        };
-        let layer: id = msg_send![decoration.ring_view, layer];
-        let cg_color: id = msg_send![layer, borderColor];
-        let actual: id = msg_send![class!(NSColor), colorWithCGColor: cg_color];
-        let actual_rgb: [f64; 3] = [
-            msg_send![actual, redComponent],
-            msg_send![actual, greenComponent],
-            msg_send![actual, blueComponent],
-        ];
-        let expected_rgb: [f64; 3] = [
-            msg_send![expected, redComponent],
-            msg_send![expected, greenComponent],
-            msg_send![expected, blueComponent],
-        ];
-        if decoration.state.focused != focused
-            || actual_rgb
-                .into_iter()
-                .zip(expected_rgb)
-                .any(|(a, b)| (a - b).abs() > 0.01)
-        {
-            return Err(format!(
-                "hidden pointer-focus style diverged at phase {phase}"
-            ));
+        for (window_key, decoration) in &decorations.windows {
+            let focused = if *window_key == auxiliary_key {
+                phase == 3
+            } else {
+                matches!(phase, 1 | 2)
+            };
+            let expected = if focused {
+                i3_focused_border()
+            } else {
+                i3_unfocused_border()
+            };
+            let layer: id = msg_send![decoration.ring_view, layer];
+            let cg_color: id = msg_send![layer, borderColor];
+            let actual: id = msg_send![class!(NSColor), colorWithCGColor: cg_color];
+            let actual_rgb: [f64; 3] = [
+                msg_send![actual, redComponent],
+                msg_send![actual, greenComponent],
+                msg_send![actual, blueComponent],
+            ];
+            let expected_rgb: [f64; 3] = [
+                msg_send![expected, redComponent],
+                msg_send![expected, greenComponent],
+                msg_send![expected, blueComponent],
+            ];
+            if decoration.state.focused != focused
+                || actual_rgb
+                    .into_iter()
+                    .zip(expected_rgb)
+                    .any(|(a, b)| (a - b).abs() > 0.01)
+            {
+                return Err(format!(
+                    "hidden pointer-focus style diverged at phase {phase}"
+                ));
+            }
+        }
+        let auxiliary = &decorations.windows[&auxiliary_key];
+        let visible: cocoa::base::BOOL = msg_send![auxiliary.panel, isVisible];
+        if auxiliary.geometry.title.is_some() || visible != NO {
+            return Err("border-only focus check added a visible auxiliary title".into());
         }
     }
     Ok(())

@@ -16,6 +16,31 @@ pub(crate) unsafe fn run() -> Result<(), String> {
     let floating: HashSet<_> = state.floating.into_iter().collect();
     let (tiled, floating) = native::discover_window_inventory(&config, &floating);
     let screens = native::screen_infos();
+    if std::env::args().any(|arg| arg == "--inspect-client-windows") {
+        println!(
+            "client-inspect: frontmost-pid={:?} focused-id={:?}",
+            native::frontmost_application_pid(),
+            native::discover_frontmost_focus().and_then(|w| w.window_id)
+        );
+        for window in tiled.iter().chain(&floating) {
+            println!(
+                "client-inspect: bundle={:?} id={:?} border-only={} role={:?} subrole={:?} modal={:?} focused={:?} main={:?} movable={} size={:.0}x{:.0} titled={}",
+                window.bundle_id,
+                window.window_id,
+                window.decoration_only,
+                native::ax_string_value(window.element, "AXRole"),
+                native::ax_string_value(window.element, "AXSubrole"),
+                native::ax_bool(window.element, "AXModal"),
+                native::ax_bool(window.element, "AXFocused"),
+                native::ax_bool(window.element, "AXMain"),
+                native::ax_attribute_settable(window.element, "AXPosition"),
+                window.frame.width,
+                window.frame.height,
+                native::ax_string_value(window.element, "AXTitle").is_some_and(|s| !s.is_empty())
+            );
+        }
+        return Ok(());
+    }
     if screens.is_empty() {
         return Err("no active displays".into());
     }

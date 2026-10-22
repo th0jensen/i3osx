@@ -163,10 +163,13 @@ pub(crate) unsafe extern "C" fn ax_observer_callback(
 ) {
     unsafe {
         let notification = cf_string_to_string(notification);
-        let focus_notification = notification
+        let space_focus_notification = notification
             .as_deref()
             .is_some_and(is_space_change_focus_notification);
-        if focus_notification {
+        let control_focus_notification =
+            notification.as_deref() == Some("AXFocusedUIElementChanged");
+        let focus_notification = space_focus_notification || control_focus_notification;
+        if space_focus_notification {
             schedule_pending_fullscreen_space_change_recheck();
         }
 
@@ -188,7 +191,13 @@ pub(crate) unsafe extern "C" fn ax_observer_callback(
                 // window and repaint from cached state now. Full discovery still runs on
                 // the next loop to reconcile Spaces and transient window changes, but it
                 // is no longer on the visual feedback path.
-                manager.handle_focus_changed(element);
+                let handled = manager.handle_focus_changed(element);
+                if control_focus_notification && handled {
+                    // A field/control focus transition needs cached chrome
+                    // feedback, not a new full application/window discovery.
+                    refresh_needed = false;
+                    return;
+                }
             }
             if title_notification && manager.handle_title_changed(element) {
                 refresh_needed = false;

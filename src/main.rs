@@ -69,7 +69,12 @@ fn main() {
                 }
             }
         }
-        if std::env::args().any(|arg| arg == "--smoke-check" || arg == "--inspect-titlebars") {
+        if std::env::args().any(|arg| {
+            matches!(
+                arg.as_str(),
+                "--smoke-check" | "--inspect-titlebars" | "--inspect-client-windows"
+            )
+        }) {
             match smoke::run() {
                 Ok(()) => return,
                 Err(error) => {

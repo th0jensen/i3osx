@@ -774,9 +774,6 @@ impl WindowManager {
         self.remember_space_splits(&previous_signature);
         let ax_focus = discover_frontmost_focus();
         self.native_focused = ax_focus.as_ref().map(ManagedWindow::key);
-        crate::companion_motion::confirm_native_focus(
-            ax_focus.as_ref().and_then(|window| window.window_id),
-        );
         let focused_fullscreen = ax_focus
             .as_ref()
             .is_some_and(|window| ax_bool(window.element, "AXFullScreen").unwrap_or(false));
@@ -801,6 +798,25 @@ impl WindowManager {
         let (discovered_windows, floating_inventory) =
             discover_window_inventory(&self.config, &self.floating_windows);
         self.floating_inventory = floating_inventory;
+        // Match the focused AX window back to the discovered native identity;
+        // auxiliary wrappers may expose a different AX object or parent CG ID.
+        if let Some(focused) = &ax_focus {
+            self.native_focused = discovered_windows
+                .iter()
+                .chain(&self.floating_inventory)
+                .find(|window| window.same_ax_window(focused))
+                .or_else(|| {
+                    discovered_windows
+                        .iter()
+                        .chain(&self.floating_inventory)
+                        .find(|window| window.same_window(focused))
+                })
+                .map(ManagedWindow::key)
+                .or_else(|| Some(focused.key()));
+        }
+        crate::companion_motion::confirm_native_focus(
+            self.native_focused.as_ref().and_then(|key| key.window_id),
+        );
         self.reconcile_floating_groups();
         if discovered_windows.len() != self.windows.len() {
             eprintln!(
@@ -1259,21 +1275,31 @@ impl WindowManager {
         {
             return false;
         }
-        let mut value: CFTypeRef = ptr::null();
-        if AXUIElementCopyAttributeValue(application, ax_string("AXFocusedWindow"), &mut value) != 0
-            || value.is_null()
-        {
+        let app = AXUIElementCreateApplication(pid);
+        if app.is_null() {
             return false;
         }
-
-        let focused_element = value as AXUIElementRef;
+        let focused_element = copy_focused_window(app);
+        CFRelease(app as CFTypeRef);
+        let Some(focused_element) = focused_element else {
+            return false;
+        };
+        let native_id = native_window_id(focused_element);
         let focused = self
             .windows
             .iter()
             .chain(self.floating_inventory.iter())
             .find(|window| ax_elements_equal(window.element, focused_element))
+            .or_else(|| {
+                self.windows
+                    .iter()
+                    .chain(self.floating_inventory.iter())
+                    .find(|window| {
+                        window.pid == pid && native_id.is_some() && window.window_id == native_id
+                    })
+            })
             .cloned();
-        CFRelease(value);
+        CFRelease(focused_element as CFTypeRef);
 
         let Some(focused) = focused else {
             self.native_focused = None;
@@ -1637,6 +1663,7 @@ impl WindowManager {
             for notification in [
                 "AXFocusedWindowChanged",
                 "AXMainWindowChanged",
+                "AXFocusedUIElementChanged",
                 "AXWindowCreated",
                 "AXApplicationHidden",
                 "AXApplicationShown",
