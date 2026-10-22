@@ -12,6 +12,95 @@ pub(crate) struct AppConfig {
     pub(crate) general: GeneralConfig,
     #[serde(default)]
     pub(crate) rules: Vec<WindowRule>,
+    #[serde(default)]
+    pub(crate) decorations: DecorationConfig,
+    #[serde(default)]
+    pub(crate) decoration_rules: Vec<DecorationRule>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(default)]
+pub(crate) struct DecorationConfig {
+    pub(crate) enabled: bool,
+    pub(crate) floating_titlebar: bool,
+    pub(crate) title_height_points: f64,
+    pub(crate) border_width_points: f64,
+    pub(crate) border_overlap_points: f64,
+    pub(crate) titlebar_mode: TitlebarMode,
+    pub(crate) corner_mode: CornerMode,
+    pub(crate) corner_radius_points: f64,
+}
+
+impl Default for DecorationConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            floating_titlebar: true,
+            title_height_points: 22.0,
+            border_width_points: 2.0,
+            border_overlap_points: 0.5,
+            titlebar_mode: TitlebarMode::Auto,
+            // The global preference affects applications outside our decoration rules.
+            // Enabling decorations alone must not opt into that experiment.
+            corner_mode: CornerMode::Native,
+            corner_radius_points: 0.01,
+        }
+    }
+}
+
+impl DecorationConfig {
+    pub(crate) fn title_height(&self) -> f64 {
+        finite_clamp(self.title_height_points, 22.0, 18.0, 48.0)
+    }
+
+    pub(crate) fn border_width(&self) -> f64 {
+        finite_clamp(self.border_width_points, 2.0, 0.0, 8.0)
+    }
+
+    pub(crate) fn border_overlap(&self) -> f64 {
+        finite_clamp(self.border_overlap_points, 0.5, 0.0, self.border_width())
+    }
+
+    pub(crate) fn corner_radius(&self) -> f64 {
+        // Zero is AppKit's "not overridden" sentinel for this undocumented key.
+        finite_clamp(self.corner_radius_points, 0.01, 0.001, 0.5)
+    }
+}
+
+fn finite_clamp(value: f64, fallback: f64, min: f64, max: f64) -> f64 {
+    if value.is_finite() {
+        value.clamp(min, max)
+    } else {
+        fallback
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum TitlebarMode {
+    #[default]
+    Auto,
+    External,
+    Replace,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum CornerMode {
+    #[default]
+    Native,
+    SquareExperimental,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub(crate) struct DecorationRule {
+    pub(crate) bundle_id: Option<String>,
+    pub(crate) title_contains: Option<String>,
+    pub(crate) enabled: Option<bool>,
+    pub(crate) titlebar_mode: Option<TitlebarMode>,
+    // Explicitly measured full native titlebar height, including its controls.
+    // Never infer this from an arbitrary toolbar or cover client content by default.
+    pub(crate) native_titlebar_height: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -46,6 +135,8 @@ pub(crate) struct PersistentState {
     pub(crate) split_roots: Vec<Option<PersistentSplitNode>>,
     #[serde(default)]
     pub(crate) split_forests: Vec<Vec<PersistentSplitNode>>,
+    #[serde(default)]
+    pub(crate) floating_groups: Vec<Vec<PersistentWindowKey>>,
 }
 
 #[derive(Clone, Debug, Eq, Deserialize, Serialize)]
@@ -72,6 +163,8 @@ impl Default for AppConfig {
         Self {
             general: GeneralConfig::default(),
             rules: default_rules(),
+            decorations: DecorationConfig::default(),
+            decoration_rules: Vec::new(),
         }
     }
 }
@@ -305,6 +398,50 @@ mod config_tests {
             rule.action == RuleAction::Manage
                 && rule.bundle_id.as_deref() == Some("com.valvesoftware.steam.helper")
         }));
+    }
+
+    #[test]
+    fn existing_configs_enable_decorations_without_opt_in_to_global_preferences() {
+        let config: AppConfig =
+            toml::from_str("[general]\nghostty_toggle_script = '/tmp/toggle'").unwrap();
+        assert!(config.decorations.enabled);
+        assert_eq!(config.decorations.corner_mode, CornerMode::Native);
+        assert_eq!(config.decorations.titlebar_mode, TitlebarMode::Auto);
+    }
+
+    #[test]
+    fn invalid_decoration_dimensions_cannot_create_unbounded_panels() {
+        let config = DecorationConfig {
+            title_height_points: f64::NAN,
+            border_width_points: f64::INFINITY,
+            ..Default::default()
+        };
+        assert_eq!(config.title_height(), 22.0);
+        assert_eq!(config.border_width(), 2.0);
+        let config = DecorationConfig {
+            title_height_points: -10.0,
+            border_width_points: 100.0,
+            ..Default::default()
+        };
+        assert_eq!(config.title_height(), 18.0);
+        assert_eq!(config.border_width(), 8.0);
+    }
+
+    #[test]
+    fn corner_radius_stays_positive_and_overlap_stays_inside_the_border() {
+        let config = DecorationConfig {
+            corner_radius_points: 0.0,
+            border_width_points: 1.0,
+            border_overlap_points: 5.0,
+            ..Default::default()
+        };
+        assert_eq!(config.corner_radius(), 0.001);
+        assert_eq!(config.border_overlap(), 1.0);
+        let config = DecorationConfig {
+            corner_radius_points: f64::NAN,
+            ..Default::default()
+        };
+        assert_eq!(config.corner_radius(), 0.01);
     }
 }
 

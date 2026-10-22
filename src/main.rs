@@ -5,13 +5,17 @@ use cocoa::base::nil;
 use cocoa::foundation::NSAutoreleasePool;
 
 mod config;
+mod corners;
+mod decoration;
 mod events;
 mod layout;
 mod manager;
 mod model;
 mod native;
 mod overlay;
+mod smoke;
 mod spacebar;
+mod window_events;
 use events::{
     MANAGER, install_hotkeys, install_refresh_monitors, install_safety_refresh_timer,
     install_status_item, with_manager,
@@ -33,6 +37,40 @@ fn main() {
         let _pool = NSAutoreleasePool::new(nil);
         let app = NSApplication::sharedApplication(nil);
         app.setActivationPolicy_(NSApplicationActivationPolicyAccessory);
+        if std::env::args().any(|arg| arg == "--render-smoke") {
+            let owner = model::ManagedWindow {
+                pid: std::process::id() as libc::pid_t,
+                bundle_id: Some("com.th0jensen.i3osx".into()),
+                window_id: None,
+                title: "i3osx render smoke".into(),
+                frame: model::Frame {
+                    width: 400.0,
+                    height: 300.0,
+                    ..Default::default()
+                },
+                element: native::AXUIElementCreateApplication(std::process::id() as libc::pid_t),
+                manager_index: 0,
+            };
+            match decoration::smoke_render(&owner) {
+                Ok(()) => {
+                    println!("smoke: hidden title drawing and owner-ordering selector verified");
+                    return;
+                }
+                Err(error) => {
+                    eprintln!("i3osx: render smoke failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
+        if std::env::args().any(|arg| arg == "--smoke-check" || arg == "--inspect-titlebars") {
+            match smoke::run() {
+                Ok(()) => return,
+                Err(error) => {
+                    eprintln!("i3osx: smoke check failed: {error}");
+                    std::process::exit(1);
+                }
+            }
+        }
         eprintln!(
             "i3osx: launched pid={} using native Rust/Cocoa",
             std::process::id()

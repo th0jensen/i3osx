@@ -8,7 +8,7 @@ staged_bin := app_support + "/.i3osx.installing"
 plist := home + "/Library/LaunchAgents/" + label + ".plist"
 staged_plist := home + "/Library/LaunchAgents/." + label + ".installing.plist"
 uid := `id -u`
-sign_identity := env("SIGN_IDENTITY", "5143CF68B6936EB61E44A9EA35E66F6FB26E6413")
+sign_identity := env("SIGN_IDENTITY", "Apple Development: Thomas Jensen (WT7J7P6YLX)")
 
 # Show available recipes.
 default:
@@ -34,6 +34,18 @@ install: build
     #!/bin/sh
     set -eu
 
+    # Signing can fail because a certificate expired or a keychain is unavailable.
+    # Prepare and verify first so such failures leave the running service intact.
+    mkdir -p "{{ app_support }}" "{{ home }}/Library/LaunchAgents"
+    install -m 755 target/release/i3osx "{{ staged_bin }}"
+    cmp -s target/release/i3osx "{{ staged_bin }}" || {
+        echo "installed binary does not match the release artifact" >&2
+        exit 1
+    }
+    codesign --force --sign "{{ sign_identity }}" --identifier "{{ label }}" "{{ staged_bin }}"
+    codesign --verify --strict --verbose=2 "{{ staged_bin }}"
+    "{{ staged_bin }}" --render-smoke
+
     launchctl bootout "gui/{{ uid }}/{{ label }}" 2>/dev/null || \
         launchctl bootout "gui/{{ uid }}" "{{ plist }}" 2>/dev/null || true
     pkill -x spacebar 2>/dev/null || true
@@ -50,16 +62,6 @@ install: build
         sleep 0.02
     done
 
-    mkdir -p "{{ app_support }}" "{{ home }}/Library/LaunchAgents"
-    rm -f "{{ bin }}" "{{ staged_bin }}" "{{ plist }}" "{{ staged_plist }}"
-
-    install -m 755 target/release/i3osx "{{ staged_bin }}"
-    cmp -s target/release/i3osx "{{ staged_bin }}" || {
-        echo "installed binary does not match the release artifact" >&2
-        exit 1
-    }
-    codesign --force --sign "{{ sign_identity }}" --identifier "{{ label }}" "{{ staged_bin }}"
-    codesign --verify --strict --verbose=2 "{{ staged_bin }}"
     mv -f "{{ staged_bin }}" "{{ bin }}"
 
     cat > "{{ staged_plist }}" <<'PLIST'
@@ -110,6 +112,12 @@ install: build
             ;;
     esac
 
+    sleep 1
+    kill -0 "$running_pid" || {
+        echo "the installed process exited during startup; see just logs" >&2
+        exit 1
+    }
+
     echo "installed and running {{ bin }} (pid $running_pid)"
 
 # Remove installed executable/service files while preserving config.toml and state.json.
@@ -134,6 +142,23 @@ stop:
 
 status:
     launchctl print "gui/{{ uid }}/{{ label }}"
+
+# Check the installed identity, configuration, AX inventory and offscreen title drawing.
+# This does not click, focus, drag, resize, or restart any user application.
+smoke:
+    #!/bin/sh
+    set -eu
+    launchctl print "gui/{{ uid }}/{{ label }}" >/dev/null
+    codesign --verify --strict --verbose=2 "{{ bin }}"
+    running_pid=$(pgrep -n -x i3osx)
+    running_command=$(ps -p "$running_pid" -o command=)
+    case "$running_command" in
+        "{{ bin }}"*) ;;
+        *) echo "running process is not the installed binary: $running_command" >&2; exit 1 ;;
+    esac
+    "{{ bin }}" --smoke-check
+    kill -0 "$running_pid"
+    echo "smoke: LaunchAgent pid $running_pid remains running from the installed path"
 
 logs:
     #!/bin/sh

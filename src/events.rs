@@ -17,6 +17,12 @@ use std::cell::{Cell, RefCell};
 use std::env;
 use std::process::Command;
 use std::ptr;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static TERMINATE_REQUESTED: AtomicBool = AtomicBool::new(false);
+extern "C" fn request_termination(_: libc::c_int) {
+    TERMINATE_REQUESTED.store(true, Ordering::Relaxed);
+}
 
 pub(crate) const LEFT_KEY_CODE: u16 = 123;
 pub(crate) const RIGHT_KEY_CODE: u16 = 124;
@@ -26,6 +32,7 @@ pub(crate) const H_KEY_CODE: u16 = 4;
 pub(crate) const R_KEY_CODE: u16 = 15;
 pub(crate) const T_KEY_CODE: u16 = 17;
 pub(crate) const V_KEY_CODE: u16 = 9;
+pub(crate) const G_KEY_CODE: u16 = 5;
 
 pub(crate) const CARBON_SHIFT_KEY: u32 = 1 << 9;
 pub(crate) const CARBON_CONTROL_KEY: u32 = 1 << 12;
@@ -46,6 +53,8 @@ pub(crate) const HOTKEY_SPLIT_VERTICAL: u32 = 8;
 pub(crate) const HOTKEY_SPLIT_HORIZONTAL: u32 = 9;
 pub(crate) const HOTKEY_SPLIT_TOGGLE: u32 = 10;
 pub(crate) const HOTKEY_SPLIT_OFF: u32 = 11;
+pub(crate) const HOTKEY_FLOATING_JOIN: u32 = 12;
+pub(crate) const HOTKEY_FLOATING_LEAVE: u32 = 13;
 const SPACE_CHANGE_EVENT_SETTLE_DELAY: f64 = 0.016;
 const SPLIT_RESIZE_POLL_INTERVAL: f64 = 1.0 / 240.0;
 const EXTERNAL_DRAG_RELEASE_POLL_INTERVAL: f64 = 1.0 / 120.0;
@@ -65,6 +74,7 @@ thread_local! {
     static SPACE_CHANGE_RECHECK_GENERATION: Cell<Option<u64>> = const { Cell::new(None) };
     static SPLIT_RESIZE_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
     static EXTERNAL_DRAG_RELEASE_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
+    static DECORATION_TRACKING_TIMER: Cell<id> = const { Cell::new(nil) };
     static EXTERNAL_DRAG_SETTLEMENT_POLL_TIMER: Cell<id> = const { Cell::new(nil) };
     static EXTERNAL_DRAG_SETTLEMENT_ATTEMPTS_REMAINING: Cell<u8> = const { Cell::new(0) };
     static SCREEN_PARAMETERS_CHANGE_PENDING: Cell<bool> = const { Cell::new(false) };
@@ -156,6 +166,13 @@ pub(crate) unsafe extern "C" fn ax_observer_callback(
                 manager.handle_window_destroyed(element);
                 return;
             }
+            if geometry_notification && manager.decoration_geometry_changed(element) {
+                if manager.external_window_drag_active() {
+                    manager.observe_external_window_drag_geometry();
+                }
+                refresh_needed = false;
+                return;
+            }
             if geometry_notification && manager.external_window_drag_settlement_pending() {
                 manager.finish_external_window_drag_settlement();
                 return;
@@ -241,6 +258,8 @@ pub(crate) unsafe fn tab_click_target() -> id {
 
 extern "C" fn status_restart(_: &Object, _: Sel, _: id) {
     unsafe {
+        // Release the preference ownership lock before the replacement process starts.
+        with_manager(|manager| manager.stop_management());
         match env::current_exe().and_then(|exe| Command::new(exe).spawn().map(|_| ())) {
             Ok(()) => {
                 eprintln!("i3osx: restarting");
@@ -433,6 +452,18 @@ pub(crate) unsafe fn install_hotkeys() {
         CARBON_HYPER_SHIFT_MASK,
         "Hyper-Shift-T",
     );
+    register_hotkey(
+        HOTKEY_FLOATING_JOIN,
+        G_KEY_CODE as u32,
+        CARBON_HYPER_MASK,
+        "Hyper-G",
+    );
+    register_hotkey(
+        HOTKEY_FLOATING_LEAVE,
+        G_KEY_CODE as u32,
+        CARBON_HYPER_SHIFT_MASK,
+        "Hyper-Shift-G",
+    );
 }
 
 pub(crate) unsafe fn register_hotkey(id: u32, key_code: u32, modifiers: u32, label: &str) {
@@ -476,6 +507,12 @@ unsafe extern "C" fn carbon_hotkey_handler(
     }
 
     match hotkey_id.id {
+        HOTKEY_FLOATING_JOIN => {
+            with_manager(|manager| manager.join_floating_group());
+        }
+        HOTKEY_FLOATING_LEAVE => {
+            with_manager(|manager| manager.leave_floating_group());
+        }
         HOTKEY_FOCUS_LEFT => {
             eprintln!("i3osx: focus-left hotkey pressed");
             with_manager(|manager| unsafe { manager.focus_left() });
@@ -720,6 +757,36 @@ unsafe fn start_external_drag_release_polling() {
     EXTERNAL_DRAG_RELEASE_POLL_TIMER.with(|stored| stored.set(timer));
 }
 
+pub(crate) unsafe fn start_decoration_tracking() {
+    if DECORATION_TRACKING_TIMER.with(|timer| timer.get() != nil) {
+        return;
+    }
+    let block = ConcreteBlock::new(|_: id| unsafe {
+        let buttons: usize = msg_send![class!(NSEvent), pressedMouseButtons];
+        with_manager(|manager| {
+            manager.track_decoration_frames();
+            if buttons & 3 == 0 {
+                manager.end_decoration_drag();
+            }
+        });
+        if buttons & 3 == 0 {
+            let timer = DECORATION_TRACKING_TIMER.with(|stored| stored.replace(nil));
+            if timer != nil {
+                let _: () = msg_send![timer, invalidate];
+            }
+            schedule_refresh_next_run_loop();
+        }
+    })
+    .copy();
+    let timer: id =
+        msg_send![class!(NSTimer), timerWithTimeInterval: 1.0_f64/120.0 repeats: YES block:&*block];
+    let run_loop: id = msg_send![class!(NSRunLoop), mainRunLoop];
+    let mode = NSString::alloc(nil).init_str("kCFRunLoopCommonModes");
+    let _: () = msg_send![run_loop, addTimer:timer forMode:mode];
+    let _: () = msg_send![mode, release];
+    DECORATION_TRACKING_TIMER.with(|stored| stored.set(timer));
+}
+
 unsafe fn stop_external_drag_release_polling() {
     let timer = EXTERNAL_DRAG_RELEASE_POLL_TIMER.with(|stored| stored.replace(nil));
     if timer != nil {
@@ -952,10 +1019,6 @@ unsafe fn launched_manageable_application_pid(notification: id) -> Option<pid_t>
     if app == nil {
         return None;
     }
-    let bundle_id = app_bundle_id(app);
-    if is_never_managed_application(bundle_id.as_deref()) {
-        return None;
-    }
     Some(msg_send![app, processIdentifier])
 }
 
@@ -1111,6 +1174,7 @@ pub(crate) unsafe fn install_refresh_monitors() {
                 }
             }
             NS_EVENT_TYPE_LEFT_MOUSE_DRAGGED => {
+                start_decoration_tracking();
                 let cursor = event_cursor_position_ax(event);
                 let mut external_drag_active = false;
                 with_manager(|manager| {
@@ -1165,6 +1229,51 @@ pub(crate) unsafe fn install_refresh_monitors() {
 }
 
 pub(crate) unsafe fn install_safety_refresh_timer() {
+    // The launchd/just stop path uses SIGTERM. Restore preferences on main rather
+    // than doing Foundation, IO, or locks inside an asynchronous signal handler.
+    libc::signal(
+        libc::SIGTERM,
+        request_termination as *const () as libc::sighandler_t,
+    );
+    libc::signal(
+        libc::SIGINT,
+        request_termination as *const () as libc::sighandler_t,
+    );
+    let decorations = ConcreteBlock::new(|_: id| {
+        if TERMINATE_REQUESTED.load(Ordering::Relaxed) {
+            with_manager(|manager| unsafe {
+                manager.stop_management();
+            });
+            unsafe {
+                let app = NSApplication::sharedApplication(nil);
+                let _: () = msg_send![app, terminate: nil];
+            }
+            return;
+        }
+        with_manager(|manager| unsafe {
+            manager.poll_decorations();
+        });
+    })
+    .copy();
+    let timer: id = msg_send![class!(NSTimer), timerWithTimeInterval: 0.5_f64 repeats: YES block: &*decorations];
+    let run_loop: id = msg_send![class!(NSRunLoop), mainRunLoop];
+    let mode = NSString::alloc(nil).init_str("kCFRunLoopCommonModes");
+    let _: () = msg_send![run_loop, addTimer: timer forMode: mode];
+    let _: () = msg_send![mode, release];
+    Box::leak(Box::new(decorations));
+
+    let cleanup = ConcreteBlock::new(|_: id| {
+        with_manager(|manager| unsafe {
+            manager.stop_management();
+        });
+    })
+    .copy();
+    let center: id = msg_send![class!(NSNotificationCenter), defaultCenter];
+    let name = NSString::alloc(nil).init_str("NSApplicationWillTerminateNotification");
+    let _: id =
+        msg_send![center, addObserverForName: name object: nil queue: nil usingBlock: &*cleanup];
+    let _: () = msg_send![name, release];
+    Box::leak(Box::new(cleanup));
     let block = ConcreteBlock::new(|_: id| {
         with_manager(|manager| unsafe {
             manager.remove_ax_observers_for_terminated_apps();

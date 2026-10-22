@@ -698,10 +698,10 @@ mod frame_update_tests {
 
 #[derive(Clone, Debug)]
 pub(crate) struct CGWindowSnapshot {
-    window_id: u32,
-    owner_pid: pid_t,
+    pub(crate) window_id: u32,
+    pub(crate) owner_pid: pid_t,
     title: Option<String>,
-    frame: Frame,
+    pub(crate) frame: Frame,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -1087,21 +1087,26 @@ pub(crate) unsafe fn managed_cg_geometry_changed(windows: &[ManagedWindow]) -> b
 pub(crate) unsafe fn main_screen_height() -> f64 {
     let screens: id = msg_send![class!(NSScreen), screens];
     let count: usize = msg_send![screens, count];
-    let mut max_y = 0.0_f64;
+    let mut fallback = 0.0_f64;
 
     for index in 0..count {
         let screen: id = msg_send![screens, objectAtIndex: index];
         let frame: NSRect = msg_send![screen, frame];
-        max_y = max_y.max(frame.origin.y + frame.size.height);
+        if frame.origin.x.abs() < 0.5 && frame.origin.y.abs() < 0.5 {
+            return frame.size.height;
+        }
+        if index == 0 {
+            fallback = frame.origin.y + frame.size.height;
+        }
     }
 
-    max_y
+    fallback
 }
 
-pub(crate) unsafe fn discover_windows(
+pub(crate) unsafe fn discover_window_inventory(
     config: &AppConfig,
     floating_windows: &HashSet<PersistentWindowKey>,
-) -> Vec<ManagedWindow> {
+) -> (Vec<ManagedWindow>, Vec<ManagedWindow>) {
     let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
     let apps: id = msg_send![workspace, runningApplications];
     let count: usize = msg_send![apps, count];
@@ -1109,6 +1114,7 @@ pub(crate) unsafe fn discover_windows(
     let cg_windows = cg_window_snapshots();
     let mut claimed_cg_window_ids = HashSet::new();
     let mut windows = Vec::new();
+    let mut floating = Vec::new();
 
     for index in 0..count {
         let app: id = msg_send![apps, objectAtIndex: index];
@@ -1120,16 +1126,13 @@ pub(crate) unsafe fn discover_windows(
         }
 
         let bundle_id = app_bundle_id(app);
-        if is_never_managed_application(bundle_id.as_deref()) {
-            continue;
-        }
         let app_display_name = app_name(app);
 
         // Accessory apps (policy != 0) are skipped unless they are explicitly opted in:
         // Steam's visible windows live in the accessory "Steam Helper" process, and other
-        // helper-style apps can be opted in with an explicit `manage` rule. Per-window
-        // rules (ignore/floating) are still evaluated below, so an `ignore` rule for an
-        // opted-in accessory bundle still wins.
+        // helper-style apps can opt into tracking through explicit rules. An
+        // ignore/floating rule gives eligible accessory windows floating chrome;
+        // per-window rules below still determine whether each owner enters tiling.
         if policy != 0
             && !accessory_policy_allows_management(
                 config,
@@ -1188,21 +1191,14 @@ pub(crate) unsafe fn discover_windows(
         for window_index in 0..window_count {
             let element =
                 CFArrayGetValueAtIndex(value as CFArrayRef, window_index) as AXUIElementRef;
-            if element.is_null() || !is_tilable_window(app, element) {
+            if element.is_null() || !is_trackable_window(element) {
                 continue;
             }
             let candidate_has_document = ax_attribute_has_value(element, "AXDocument");
-            if !should_manage_window_kind(app_has_document_windows, candidate_has_document) {
-                continue;
-            }
 
             let Some(frame) = ax_frame(element) else {
                 continue;
             };
-
-            if frame.width < 220.0 || frame.height < 140.0 {
-                continue;
-            }
 
             let raw_title = ax_string_value(element, "AXTitle")
                 .filter(|title| !title.is_empty())
@@ -1240,21 +1236,30 @@ pub(crate) unsafe fn discover_windows(
                 window_id: Some(window_id),
                 title: title.clone(),
             };
-            if floating_windows.contains(&persistent_key) {
-                continue;
-            }
-            match rule_action_for_window(
+            let action = rule_action_for_window(
                 config,
                 bundle_id.as_deref(),
                 app_display_name.as_deref(),
                 &raw_title,
-            ) {
-                Some(RuleAction::Ignore) | Some(RuleAction::Floating) => continue,
-                Some(RuleAction::Manage) | None => {}
+            );
+            let is_floating = starts_floating(action, floating_windows.contains(&persistent_key));
+            if !is_floating
+                && (!is_tilable_window(app, element)
+                    || !should_manage_window_kind(app_has_document_windows, candidate_has_document))
+            {
+                continue;
+            }
+            let (min_width, min_height) = if is_floating {
+                (60.0, 40.0)
+            } else {
+                (220.0, 140.0)
+            };
+            if frame.width < min_width || frame.height < min_height {
+                continue;
             }
 
             CFRetain(element as CFTypeRef);
-            windows.push(ManagedWindow {
+            let window = ManagedWindow {
                 pid,
                 bundle_id: bundle_id.clone(),
                 window_id: Some(window_id),
@@ -1262,7 +1267,12 @@ pub(crate) unsafe fn discover_windows(
                 frame,
                 element,
                 manager_index: 0,
-            });
+            };
+            if is_floating {
+                floating.push(window);
+            } else {
+                windows.push(window);
+            }
         }
 
         CFRelease(value);
@@ -1277,7 +1287,7 @@ pub(crate) unsafe fn discover_windows(
         }
     });
 
-    windows
+    (windows, floating)
 }
 
 pub(crate) unsafe fn running_application_pids() -> HashSet<pid_t> {
@@ -1364,6 +1374,10 @@ fn should_manage_window_kind(app_has_document_windows: bool, candidate_has_docum
 }
 
 pub(crate) unsafe fn is_tilable_window(_app: id, element: AXUIElementRef) -> bool {
+    is_trackable_window(element) && ax_attribute_settable(element, "AXSize")
+}
+
+pub(crate) unsafe fn is_trackable_window(element: AXUIElementRef) -> bool {
     if !is_real_window(element) {
         return false;
     }
@@ -1380,11 +1394,11 @@ pub(crate) unsafe fn is_tilable_window(_app: id, element: AXUIElementRef) -> boo
         return false;
     }
 
-    ax_attribute_settable(element, "AXPosition") && ax_attribute_settable(element, "AXSize")
+    ax_attribute_settable(element, "AXPosition")
 }
 
-pub(crate) fn is_never_managed_application(bundle_id: Option<&str>) -> bool {
-    bundle_id == Some("com.apple.Terminal")
+fn starts_floating(action: Option<RuleAction>, manual_floating: bool) -> bool {
+    manual_floating || matches!(action, Some(RuleAction::Ignore | RuleAction::Floating))
 }
 
 pub(crate) fn is_manageable_accessory_application(bundle_id: Option<&str>) -> bool {
@@ -1399,7 +1413,7 @@ pub(crate) fn accessory_policy_allows_management(
     app_name: Option<&str>,
 ) -> bool {
     is_manageable_accessory_application(bundle_id)
-        || rule_action_for_window(config, bundle_id, app_name, "") == Some(RuleAction::Manage)
+        || rule_action_for_window(config, bundle_id, app_name, "").is_some()
 }
 
 pub(crate) fn rule_action_for_window(
@@ -1439,10 +1453,12 @@ mod application_exclusion_tests {
     use super::*;
 
     #[test]
-    fn terminal_is_excluded_before_window_discovery() {
-        assert!(is_never_managed_application(Some("com.apple.Terminal")));
-        assert!(!is_never_managed_application(Some("com.mitchellh.ghostty")));
-        assert!(!is_never_managed_application(None));
+    fn ignored_apps_are_floating_owners_rather_than_discarded() {
+        assert!(starts_floating(Some(RuleAction::Ignore), false));
+        assert!(starts_floating(Some(RuleAction::Floating), false));
+        assert!(starts_floating(Some(RuleAction::Manage), true));
+        assert!(!starts_floating(Some(RuleAction::Manage), false));
+        assert!(!starts_floating(None, false));
     }
 
     #[test]
@@ -1521,7 +1537,7 @@ mod application_exclusion_tests {
     }
 
     #[test]
-    fn ignore_and_floating_rules_do_not_opt_in_accessory_apps() {
+    fn ignore_and_floating_rules_opt_in_accessory_tracking() {
         for action in [RuleAction::Ignore, RuleAction::Floating] {
             let mut config = AppConfig::default();
             config.rules.push(WindowRule {
@@ -1531,7 +1547,7 @@ mod application_exclusion_tests {
                 title_contains: None,
             });
 
-            assert!(!accessory_policy_allows_management(
+            assert!(accessory_policy_allows_management(
                 &config,
                 Some("com.example.helper"),
                 Some("Example Helper"),

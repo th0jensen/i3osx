@@ -8,7 +8,7 @@ A native Rust macOS experiment that recreates the look and navigation feel of i3
 - Fullscreen AX windows are ignored, and overlays do not opt into fullscreen spaces.
 - Multiple monitors are handled as isolated tabbed stacks, with one tab strip per monitor/space. Visible Space split trees are cached independently and restored before window reconciliation.
 - The tab strip uses `NSScreen.visibleFrame` for normal layout and observes on-screen `SystemUIServer` menu-bar windows from mouse and workspace events, keeping the strip displaced until the auto-hidden menu bar is actually gone.
-- Floating, non-standard, non-resizable, Finder, Terminal, System Settings, and utility/toast-style windows are ignored by layout and omitted from tabs.
+- `ignore` rules skip tiling and start eligible app windows as decorated floaters, including Finder, Terminal and System Settings. Floating windows stay outside screen-level tabs. Sheets, utility/toast windows and native fullscreen remain excluded.
 - Configurable window rules live at `~/Library/Application Support/i3osx/config.toml`; runtime state is persisted at `~/Library/Application Support/i3osx/state.json`.
 - Spacebar is vendored and embedded directly in i3osx. It continues to read `~/.config/spacebar/spacebarrc`, always renders on all displays, and its bottom-positioned `height` automatically becomes the managed-window bottom padding. The vendored renderer adds i3status-style CPU temperature, local-IP network, battery, and load-average modules.
 - Split/tab/floating state is saved and restored across restarts. If monitors disappear, split roots from missing displays are merged into the remaining active display instead of being discarded.
@@ -105,7 +105,7 @@ action = "manage"
 bundle_id = "dev.zed.Zed"
 ```
 
-Managed-window bottom padding is read from Spacebar's `position` and `height` commands in `~/.config/spacebar/spacebarrc`; no padding is reserved when Spacebar is positioned at the top. The embedded build also supports `cpu_temperature`, `network`, `disk`, and `load` boolean config commands; `power` controls the battery segment. The disk segment reports available space on the internal startup volume. Rule actions are `manage`, `ignore`, or `floating`. Last matching rule wins, so append overrides after the defaults.
+Managed-window bottom padding is read from Spacebar's `position` and `height` commands in `~/.config/spacebar/spacebarrc`; no padding is reserved when Spacebar is positioned at the top. The embedded build also supports `cpu_temperature`, `network`, `disk`, and `load` boolean config commands; `power` controls the battery segment. The disk segment reports available space on the internal startup volume. Rule actions are `manage`, `ignore`, or `floating`; `ignore` and `floating` both leave eligible owners floating with decorations. Exclude decorations separately with a `decoration_rules` entry using `enabled = false`. Last matching rule wins, so append overrides after the defaults.
 
 
 ## Required permission
@@ -118,6 +118,12 @@ Then launch `i3osx` again.
 
 Accessibility permission is required because macOS only allows window enumeration, raising, and focus control through the Accessibility API.
 
-## Notes
+## Window decorations
+
+Floating windows retain an i3 title strip and focus border. Plain native titlebars are replaced in place when their AX geometry establishes a separate title area; unified toolbars use an external strip. `Hyper-G` joins floating windows into a tab group and `Hyper-Shift-G` detaches the focused member. Drag the active floating title to move, or right-drag to resize.
+
+Decoration options, the opt-in square-corner experiment, platform limits and manual QA steps are documented in [Window decorations and QA](docs/window-decorations-qa.md). `just smoke` checks the installed identity, AX discovery, offscreen title drawing and preference journal without operating user windows.
+
+## Platform limits
 
 macOS does not expose a public API for replacing the system window manager, so this app does not reparent client windows the way i3 does on X11. Instead, it tracks normal visible windows, draws an i3-compatible tab bar overlay on the focused window, and cycles focus with native APIs.

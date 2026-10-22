@@ -1,0 +1,57 @@
+i3osx window decorations deployment — 2026-10-22
+
+Branch: feature/i3-window-decorations
+Host: macOS 27.2 (26B118), arm64
+Installed executable: ~/Library/Application Support/i3osx/i3osx
+LaunchAgent: com.th0jensen.i3osx
+Current verified deployment PID: 36580
+
+Validation:
+- just check: PASS (formatting, 111 tests, debug build, release build).
+- just install: PASS (signed staging artifact, hidden renderer/selector preflight,
+  atomic replacement, stable installed process path and startup survival check).
+- just smoke: PASS (signature, Accessibility, config/state parsing, AX inventory,
+  offscreen title rendering, preference ownership, running process).
+- Live desktop snapshot: 1 display, 3 tiled owners, 3 floating owners.
+- Native title replacement candidates in this snapshot: 0. Unified/custom chrome
+  uses the external title fallback; no claim of universal native chrome removal.
+- Direct WindowServer bounds reads: 32/32 successful, mean 71.8 microseconds/read.
+  This measures the read call only, not end-to-end visual drag latency.
+- Configured corner radius 0.01 matches the durable ownership journal.
+- Explicit just stop in the previous pass restored the original corner preference
+  and removed the ownership journal; the baseline preference was absent.
+- Startup recovery also restored an earlier interrupted deployment's journal.
+
+QA follow-up implemented:
+- Radius reduced from 0.5 to 0.01; zero is treated as unset by this technique.
+- Border overlaps the client edge by 0.5 points to cover the antialiased seam.
+- Geometry movement path reads direct WindowServer bounds, moves only companion
+  surfaces, flushes changed geometry, and polls at 120 Hz only while dragging.
+  It avoids full CG window-list scans and cross-process AX frame reads on the fast
+  path. AX and passive visibility reconciliation remain as fallbacks.
+- ignore rules mean floating rather than discarded. Finder, Terminal, System
+  Settings and other eligible ignored app windows retain titles and frames.
+- Only floating owners receive companion frames/titles. Returning to tiling drops
+  those surfaces; existing screen-level i3 tabs remain.
+
+Backups:
+- Original pre-feature installation/config/state:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-194900
+- Previous QA installation/config/state/journal:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-201424-qa2
+
+Installation hardening during this work:
+- Replaced the stale default signing-certificate hash with the available matching
+  Apple Development identity name. Signing and rendering checks now run before
+  stopping the old service, so a preflight failure leaves it running.
+- Corrected the Objective-C owner-ordering selector and added a preflight selector
+  check. The startup exception in older log history preceded the verified build.
+
+User QA pending:
+- Visual corner result after reopening apps; app/OS masks can differ.
+- Perceived drag latency, overlapping-app stacking, native toolbar usability,
+  floating tab grouping, minimize/restore, Spaces/fullscreen and display changes.
+- No clicks, simulated drags, app restarts, or screenshots were used for smoke QA.
+  The user is testing the live desktop while the Mac remains in use.
+
+See window-decorations-qa.md for configuration, shortcuts and platform limits.

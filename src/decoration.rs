@@ -1,0 +1,1078 @@
+//! Companion surfaces belong to an owner window, never to a global floating layer.
+//! A transparent ring ignores input; the title surface alone handles activation/drag.
+use crate::config::{AppConfig, TitlebarMode};
+use crate::model::{Frame, ManagedWindow, WindowKey};
+use crate::native::*;
+use crate::overlay::{
+    i3_focused_background, i3_focused_border, i3_focused_text, i3_unfocused_background,
+    i3_unfocused_border, i3_unfocused_text, tab_title_font,
+};
+use cocoa::base::{NO, YES, id, nil};
+use cocoa::foundation::{NSPoint, NSRect, NSSize, NSString};
+use core_foundation::base::{CFRelease, CFRetain, CFTypeRef};
+use objc::declare::ClassDecl;
+use objc::runtime::{Class, Object, Sel};
+use objc::{class, msg_send, sel, sel_impl};
+use std::collections::{HashMap, HashSet};
+use std::ptr;
+use std::sync::{Arc, Condvar, Mutex, OnceLock};
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DecorationPolicy {
+    pub(crate) enabled: bool,
+    pub(crate) mode: TitlebarMode,
+    pub(crate) native_height: Option<f64>,
+}
+
+pub(crate) unsafe fn policy_for(config: &AppConfig, window: &ManagedWindow) -> DecorationPolicy {
+    let raw = ax_string_value(window.element, "AXTitle").unwrap_or_else(|| window.title.clone());
+    policy_for_identity(config, window.bundle_id.as_deref(), &raw)
+}
+
+fn policy_for_identity(config: &AppConfig, bundle: Option<&str>, title: &str) -> DecorationPolicy {
+    let mut policy = DecorationPolicy {
+        enabled: config.decorations.enabled,
+        mode: config.decorations.titlebar_mode,
+        native_height: None,
+    };
+    for rule in &config.decoration_rules {
+        if rule
+            .bundle_id
+            .as_deref()
+            .is_some_and(|id| Some(id) != bundle)
+            || rule
+                .title_contains
+                .as_deref()
+                .is_some_and(|needle| !title.contains(needle))
+        {
+            continue;
+        }
+        if let Some(enabled) = rule.enabled {
+            policy.enabled = enabled && config.decorations.enabled;
+        }
+        if let Some(mode) = rule.titlebar_mode {
+            policy.mode = mode;
+        }
+        if let Some(height) = rule.native_titlebar_height {
+            policy.native_height =
+                (height.is_finite() && (18.0..=80.0).contains(&height)).then_some(height);
+        }
+    }
+    policy
+}
+
+/// Discover only a proven, separate title area. Unified toolbars and unknown trees
+/// fall back to an external strip. A rule can supply an explicitly measured height.
+pub(crate) unsafe fn replacement_height(
+    window: &ManagedWindow,
+    policy: DecorationPolicy,
+) -> Option<f64> {
+    if policy.mode == TitlebarMode::External {
+        return None;
+    }
+    if let Some(height) = policy.native_height {
+        return Some(height);
+    }
+    let title_frame = copy_element(window.element, "AXTitleUIElement").and_then(|title| {
+        let frame = ax_frame(title);
+        CFRelease(title as CFTypeRef);
+        frame
+    });
+    let close = copy_element(window.element, "AXCloseButton")?;
+    let close_frame = ax_frame(close);
+    CFRelease(close as CFTypeRef);
+    let close_frame = close_frame?;
+    let height = ((close_frame.y - window.frame.y) * 2.0 + close_frame.height).round();
+    if !(18.0..=48.0).contains(&height)
+        || title_frame.is_some_and(|title| {
+            title.y < window.frame.y || title.y + title.height > window.frame.y + height + 1.0
+        })
+    {
+        return None;
+    }
+    let mut children: CFTypeRef = ptr::null();
+    if AXUIElementCopyAttributeValue(window.element, ax_string("AXChildren"), &mut children) != 0
+        || children.is_null()
+    {
+        return None;
+    }
+    let mut content_below = false;
+    let mut overlaps = false;
+    if CFArrayGetCount(children as CFArrayRef) > 100 {
+        CFRelease(children);
+        return None;
+    }
+    let chrome: Vec<_> = [
+        "AXCloseButton",
+        "AXMinimizeButton",
+        "AXZoomButton",
+        "AXFullScreenButton",
+        "AXTitleUIElement",
+    ]
+    .into_iter()
+    .filter_map(|attr| copy_element(window.element, attr))
+    .collect();
+    for index in 0..CFArrayGetCount(children as CFArrayRef).min(100) {
+        let child = CFArrayGetValueAtIndex(children as CFArrayRef, index) as AXUIElementRef;
+        // Only the actual native controls/title can be excluded. Arbitrary
+        // toolbar buttons and labels must participate in the overlap check.
+        if chrome
+            .iter()
+            .any(|element| ax_elements_equal(*element, child))
+        {
+            continue;
+        }
+        // AppKit may represent a plain single-window heading as a native tab
+        // group (notably Ghostty). Preserve multi-tab controls, but a single tab
+        // can be represented by our one-owner title without losing selection.
+        if ax_string_value(child, "AXRole").as_deref() == Some("AXTabGroup")
+            && native_tab_count(child) == Some(1)
+            && ax_frame(child).is_some_and(|frame| {
+                frame.y >= window.frame.y && frame.y + frame.height <= window.frame.y + height + 1.0
+            })
+        {
+            continue;
+        }
+        if let Some(frame) = ax_frame(child) {
+            if frame.height > 1.0 && frame.width > 1.0 {
+                if frame.y < window.frame.y + height - 1.0 {
+                    overlaps = true;
+                } else {
+                    content_below = true;
+                }
+            }
+        }
+    }
+    CFRelease(children);
+    for element in chrome {
+        CFRelease(element as CFTypeRef);
+    }
+    (content_below && !overlaps).then_some(height)
+}
+
+unsafe fn native_tab_count(element: AXUIElementRef) -> Option<isize> {
+    let mut value: CFTypeRef = ptr::null();
+    if AXUIElementCopyAttributeValue(element, ax_string("AXTabs"), &mut value) != 0
+        || value.is_null()
+    {
+        return None;
+    }
+    let count = CFArrayGetCount(value as CFArrayRef);
+    CFRelease(value);
+    Some(count)
+}
+
+pub(crate) unsafe fn describe_titlebar(window: &ManagedWindow) -> String {
+    let mut parts = vec![format!(
+        "titlebar bundle={:?} id={:?}",
+        window.bundle_id, window.window_id
+    )];
+    for attr in ["AXCloseButton", "AXTitleUIElement"] {
+        let frame = copy_element(window.element, attr).and_then(|element| {
+            let frame = ax_frame(element);
+            CFRelease(element as CFTypeRef);
+            frame
+        });
+        parts.push(format!(
+            "{attr}={:?}",
+            frame.map(|f| (f.y - window.frame.y, f.height))
+        ));
+    }
+    let mut children: CFTypeRef = ptr::null();
+    if AXUIElementCopyAttributeValue(window.element, ax_string("AXChildren"), &mut children) == 0
+        && !children.is_null()
+    {
+        for index in 0..CFArrayGetCount(children as CFArrayRef).min(16) {
+            let child = CFArrayGetValueAtIndex(children as CFArrayRef, index) as AXUIElementRef;
+            let role = ax_string_value(child, "AXRole").unwrap_or_default();
+            let frame = ax_frame(child).map(|f| (f.y - window.frame.y, f.height));
+            let tabs = if role == "AXTabGroup" {
+                format!(" tabs={:?}", native_tab_count(child))
+            } else {
+                String::new()
+            };
+            parts.push(format!("{role}={frame:?}{tabs}"));
+        }
+        CFRelease(children);
+    }
+    parts.join(" ")
+}
+
+unsafe fn copy_element(element: AXUIElementRef, attribute: &str) -> Option<AXUIElementRef> {
+    let mut value: CFTypeRef = ptr::null();
+    if AXUIElementCopyAttributeValue(element, ax_string(attribute), &mut value) != 0
+        || value.is_null()
+    {
+        return None;
+    }
+    Some(value as AXUIElementRef)
+}
+
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct DecorationGeometry {
+    pub(crate) outer: Frame,
+    pub(crate) title: Option<Frame>,
+}
+
+pub(crate) fn geometry(
+    owner: Frame,
+    title_height: Option<f64>,
+    replacement: Option<f64>,
+    border: f64,
+    overlap: f64,
+    floating: bool,
+) -> DecorationGeometry {
+    let title = title_height.map(|height| Frame {
+        x: owner.x,
+        y: if replacement.is_some() {
+            owner.y
+        } else {
+            owner.y - height
+        },
+        width: owner.width,
+        height: replacement.unwrap_or(height),
+    });
+    let above = if floating && replacement.is_none() {
+        title_height.unwrap_or(0.0)
+    } else {
+        0.0
+    };
+    // Tiled borders go inside their allocated frame; floating borders go outside.
+    let inset = if floating {
+        -(border - overlap.clamp(0.0, border))
+    } else {
+        0.0
+    };
+    DecorationGeometry {
+        outer: Frame {
+            x: owner.x + inset,
+            y: owner.y - above + inset,
+            width: owner.width - 2.0 * inset,
+            height: owner.height + above - 2.0 * inset,
+        },
+        title,
+    }
+}
+
+pub(crate) fn clamp_floating_frame(
+    mut owner: Frame,
+    usable: Frame,
+    above: f64,
+    border: f64,
+) -> Frame {
+    owner.width = owner.width.min((usable.width - 2.0 * border).max(220.0));
+    owner.height = owner
+        .height
+        .min((usable.height - above - 2.0 * border).max(140.0));
+    let min_x = usable.x + border;
+    let min_y = usable.y + above + border;
+    owner.x = owner
+        .x
+        .max(min_x)
+        .min((usable.x + usable.width - border - owner.width).max(min_x));
+    owner.y = owner
+        .y
+        .max(min_y)
+        .min((usable.y + usable.height - border - owner.height).max(min_y));
+    owner
+}
+
+pub(crate) struct DecorationSpec {
+    pub(crate) owner: ManagedWindow,
+    pub(crate) floating: bool,
+    pub(crate) tabs: Vec<WindowKey>,
+    pub(crate) replacement: Option<f64>,
+    pub(crate) focused: bool,
+}
+
+struct TitleState {
+    token: u64,
+    tabs: Vec<WindowKey>,
+    active: WindowKey,
+    focused: bool,
+    height: f64,
+}
+
+struct WindowDecoration {
+    ring: id,
+    ring_view: id,
+    panel: id,
+    view: id,
+    state: Box<TitleState>,
+    geometry: DecorationGeometry,
+    floating: bool,
+    configured: bool,
+    border_width: f64,
+    owner_frame: Frame,
+}
+
+#[derive(Default)]
+pub(crate) struct Decorations {
+    windows: HashMap<WindowKey, WindowDecoration>,
+    next_token: u64,
+    leaving: HashMap<u32, std::time::Instant>,
+}
+
+impl Decorations {
+    pub(crate) unsafe fn track_frame(&mut self, owner_id: u32, frame: Frame) {
+        let mut changed = false;
+        for (key, decoration) in &mut self.windows {
+            if key.window_id == Some(owner_id) {
+                changed |= decoration.follow_owner(frame);
+            }
+        }
+        if changed {
+            let _: () = msg_send![class!(CATransaction), flush];
+        }
+    }
+
+    pub(crate) unsafe fn track_live(&mut self) {
+        let mut changed = false;
+        for (key, decoration) in &mut self.windows {
+            if let Some(frame) = key
+                .window_id
+                .and_then(|id| crate::window_events::live_bounds(id))
+            {
+                changed |= decoration.follow_owner(frame);
+            }
+        }
+        if changed {
+            let _: () = msg_send![class!(CATransaction), flush];
+        }
+    }
+    pub(crate) unsafe fn sync(
+        &mut self,
+        specs: Vec<DecorationSpec>,
+        config: &AppConfig,
+        reorder: bool,
+    ) {
+        let specs: Vec<_> = specs.into_iter().filter(|s| s.floating).collect();
+        let keys: HashSet<_> = specs.iter().map(|s| s.owner.key()).collect();
+        self.windows.retain(|key, _| keys.contains(key));
+        self.leaving
+            .retain(|_, until| *until > std::time::Instant::now());
+        for spec in specs {
+            let Some(owner_id) = spec.owner.window_id else {
+                continue;
+            };
+            if self.leaving.contains_key(&owner_id) {
+                continue;
+            }
+            let border = config.decorations.border_width();
+            let title_height = if (spec.floating && config.decorations.floating_titlebar)
+                || (!spec.floating && spec.replacement.is_some())
+            {
+                Some(config.decorations.title_height())
+            } else {
+                None
+            };
+            let bounds = geometry(
+                spec.owner.frame,
+                title_height,
+                spec.replacement,
+                border,
+                config.decorations.border_overlap(),
+                spec.floating,
+            );
+            let key = spec.owner.key();
+            let created = !self.windows.contains_key(&key);
+            if created {
+                self.next_token = self
+                    .next_token
+                    .checked_add(1)
+                    .expect("decoration token exhausted");
+                self.windows.insert(
+                    key.clone(),
+                    WindowDecoration::new(self.next_token, &spec, bounds),
+                );
+                eprintln!(
+                    "i3osx: decoration owner={} pid={} floating={} title={}",
+                    owner_id,
+                    key.pid,
+                    spec.floating,
+                    if spec.replacement.is_some() {
+                        "native replacement"
+                    } else {
+                        "external"
+                    }
+                );
+            }
+            let decoration = self.windows.get_mut(&key).unwrap();
+            decoration.update(&spec, bounds, border, owner_id, reorder || created);
+        }
+    }
+
+    pub(crate) fn target(&self, token: u64, tab: usize) -> Option<(WindowKey, bool, bool)> {
+        self.windows
+            .values()
+            .find(|d| d.state.token == token)
+            .and_then(|d| {
+                d.state.tabs.get(tab).cloned().map(|key| {
+                    let active = key == d.state.active;
+                    (key, d.floating, active)
+                })
+            })
+    }
+
+    pub(crate) unsafe fn hide(&self) {
+        for decoration in self.windows.values() {
+            decoration.hide();
+        }
+    }
+
+    pub(crate) fn clear(&mut self) {
+        self.windows.clear();
+    }
+
+    pub(crate) fn remove(&mut self, key: &WindowKey) {
+        self.windows.remove(key);
+    }
+
+    pub(crate) fn window_leaving(&mut self, id: u32) {
+        self.windows.retain(|key, _| key.window_id != Some(id));
+        self.leaving.insert(
+            id,
+            std::time::Instant::now() + std::time::Duration::from_secs(1),
+        );
+    }
+
+    pub(crate) fn describe(&self) -> Vec<String> {
+        self.windows
+            .iter()
+            .map(|(key, d)| {
+                format!(
+                    "decoration pid={} window={:?} token={} floating={} tabs={} frame={:?}",
+                    key.pid,
+                    key.window_id,
+                    d.state.token,
+                    d.floating,
+                    d.state.tabs.len(),
+                    d.geometry.outer
+                )
+            })
+            .collect()
+    }
+}
+
+impl WindowDecoration {
+    unsafe fn new(token: u64, spec: &DecorationSpec, geometry: DecorationGeometry) -> Self {
+        let ring = make_panel(true);
+        let ring_view: id = msg_send![class!(NSView), alloc];
+        let ring_view: id = msg_send![ring_view, initWithFrame: NSRect::new(NSPoint::new(0.0,0.0),NSSize::new(1.0,1.0))];
+        let _: () = msg_send![ring_view, setWantsLayer: YES];
+        let _: () = msg_send![ring, setContentView: ring_view];
+        let panel = make_panel(false);
+        let view: id = msg_send![title_view_class(), alloc];
+        let view: id =
+            msg_send![view, initWithFrame: NSRect::new(NSPoint::new(0.0,0.0),NSSize::new(1.0,1.0))];
+        let state = Box::new(TitleState {
+            token,
+            tabs: spec.tabs.clone(),
+            active: spec.owner.key(),
+            focused: spec.focused,
+            height: 22.0,
+        });
+        (*view).set_ivar("decorationState", &*state as *const TitleState as usize);
+        let _: () = msg_send![panel, setContentView: view];
+        Self {
+            ring,
+            ring_view,
+            panel,
+            view,
+            state,
+            geometry,
+            floating: spec.floating,
+            configured: false,
+            border_width: 0.0,
+            owner_frame: spec.owner.frame,
+        }
+    }
+
+    unsafe fn update(
+        &mut self,
+        spec: &DecorationSpec,
+        geometry: DecorationGeometry,
+        border: f64,
+        owner: u32,
+        reorder: bool,
+    ) {
+        let first = !self.configured;
+        let outer_changed = first || frame_needs_update(self.geometry.outer, geometry.outer);
+        let title_geometry_changed = first
+            || match (self.geometry.title, geometry.title) {
+                (Some(a), Some(b)) => frame_needs_update(a, b),
+                (None, None) => false,
+                _ => true,
+            };
+        let style_changed =
+            first || self.state.focused != spec.focused || self.border_width != border;
+        let title_changed = style_changed
+            || self.state.active != spec.owner.key()
+            || self.state.tabs.len() != spec.tabs.len()
+            || self
+                .state
+                .tabs
+                .iter()
+                .zip(&spec.tabs)
+                .any(|(a, b)| a != b || a.title != b.title);
+        self.geometry = geometry;
+        self.owner_frame = spec.owner.frame;
+        self.floating = spec.floating;
+        self.state.tabs = spec.tabs.clone();
+        self.state.active = spec.owner.key();
+        self.state.focused = spec.focused;
+        if outer_changed {
+            let _: () =
+                msg_send![self.ring, setFrame: ns_rect_from_ax_frame(geometry.outer) display: NO];
+        }
+        if style_changed {
+            let layer: id = msg_send![self.ring_view, layer];
+            let color: id = msg_send![
+                if spec.focused {
+                    i3_focused_border()
+                } else {
+                    i3_unfocused_border()
+                },
+                CGColor
+            ];
+            let _: () = msg_send![layer, setBorderColor: color];
+            let _: () = msg_send![layer, setBorderWidth: border];
+            let _: () = msg_send![layer, setCornerRadius: 0.0_f64];
+        }
+        if border > 0.0 && reorder {
+            let _: () = msg_send![self.ring, orderWindow: 1_i64 relativeTo: owner as i64];
+        } else if border == 0.0 {
+            let _: () = msg_send![self.ring, orderOut: nil];
+        }
+        if let Some(title) = geometry.title {
+            self.state.height = title.height;
+            if title_geometry_changed {
+                let _: () =
+                    msg_send![self.panel, setFrame: ns_rect_from_ax_frame(title) display: NO];
+            }
+            if title_changed || title_geometry_changed {
+                let _: () = msg_send![self.view, setNeedsDisplay: YES];
+            }
+            if reorder {
+                let _: () = msg_send![self.panel, orderWindow: 1_i64 relativeTo: owner as i64];
+            }
+        } else {
+            let _: () = msg_send![self.panel, orderOut: nil];
+        }
+        self.configured = true;
+        self.border_width = border;
+    }
+
+    unsafe fn hide(&self) {
+        let _: () = msg_send![self.ring, orderOut: nil];
+        let _: () = msg_send![self.panel, orderOut: nil];
+    }
+
+    unsafe fn follow_owner(&mut self, frame: Frame) -> bool {
+        if !decoration_frame_changed(self.owner_frame, frame) {
+            return false;
+        }
+        let bounds = follow_geometry(self.geometry, self.owner_frame, frame);
+        let resize = (frame.width - self.owner_frame.width).abs() > 0.01
+            || (frame.height - self.owner_frame.height).abs() > 0.01;
+        let _: () = msg_send![self.ring, setFrame: ns_rect_from_ax_frame(bounds.outer) display: NO];
+        if let Some(title) = bounds.title {
+            let _: () = msg_send![self.panel, setFrame: ns_rect_from_ax_frame(title) display: if resize { YES } else { NO }];
+        }
+        self.geometry = bounds;
+        self.owner_frame = frame;
+        true
+    }
+}
+
+fn decoration_frame_changed(a: Frame, b: Frame) -> bool {
+    [
+        (a.x, b.x),
+        (a.y, b.y),
+        (a.width, b.width),
+        (a.height, b.height),
+    ]
+    .iter()
+    .any(|(a, b)| (a - b).abs() > 0.01)
+}
+
+fn follow_geometry(geometry: DecorationGeometry, old: Frame, new: Frame) -> DecorationGeometry {
+    let (dx, dy, dw, dh) = (
+        new.x - old.x,
+        new.y - old.y,
+        new.width - old.width,
+        new.height - old.height,
+    );
+    DecorationGeometry {
+        outer: Frame {
+            x: geometry.outer.x + dx,
+            y: geometry.outer.y + dy,
+            width: geometry.outer.width + dw,
+            height: geometry.outer.height + dh,
+        },
+        title: geometry.title.map(|t| Frame {
+            x: t.x + dx,
+            y: t.y + dy,
+            width: t.width + dw,
+            ..t
+        }),
+    }
+}
+
+impl Drop for WindowDecoration {
+    fn drop(&mut self) {
+        unsafe {
+            self.hide();
+            let _: () = msg_send![self.ring, release];
+            let _: () = msg_send![self.panel, release];
+            let _: () = msg_send![self.ring_view, release];
+            let _: () = msg_send![self.view, release];
+        }
+    }
+}
+
+unsafe fn make_panel(mouse_transparent: bool) -> id {
+    let panel: id = msg_send![class!(NSPanel), alloc];
+    let panel: id = msg_send![panel, initWithContentRect: NSRect::new(NSPoint::new(0.0,0.0),NSSize::new(1.0,1.0)) styleMask: NS_WINDOW_STYLE_MASK_BORDERLESS | NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL backing: NS_BACKING_STORE_BUFFERED defer: NO];
+    let clear: id = msg_send![class!(NSColor), clearColor];
+    let _: () = msg_send![panel, setOpaque: NO];
+    let _: () = msg_send![panel, setBackgroundColor: clear];
+    let _: () = msg_send![panel, setHasShadow: NO];
+    let _: () = msg_send![panel, setIgnoresMouseEvents: if mouse_transparent { YES } else { NO }];
+    let _: () = msg_send![panel, setHidesOnDeactivate: NO];
+    let _: () = msg_send![panel, setReleasedWhenClosed: NO];
+    let _: () = msg_send![panel, setCollectionBehavior: tab_panel_collection_behavior()];
+    let _: () = msg_send![panel, setAnimationBehavior: 2_i64]; // none
+    let _: () = msg_send![panel, setAccessibilityElement: NO];
+    let _: () = msg_send![panel, setLevel: 0_i64]; // owners are enumerated at CG layer zero
+    panel
+}
+
+unsafe fn state(view: &Object) -> &TitleState {
+    &*(*view.get_ivar::<usize>("decorationState") as *const TitleState)
+}
+
+extern "C" fn draw_title(view: &Object, _: Sel, _: NSRect) {
+    unsafe {
+        let state = state(view);
+        let bounds: NSRect = msg_send![view, bounds];
+        let count = state.tabs.len().max(1);
+        for (index, key) in state.tabs.iter().enumerate() {
+            let focused = state.focused && *key == state.active;
+            let background = if focused {
+                i3_focused_background()
+            } else {
+                i3_unfocused_background()
+            };
+            let text = if focused {
+                i3_focused_text()
+            } else {
+                i3_unfocused_text()
+            };
+            let border = if focused {
+                i3_focused_border()
+            } else {
+                i3_unfocused_border()
+            };
+            let x = (bounds.size.width * index as f64 / count as f64).round();
+            let end = (bounds.size.width * (index + 1) as f64 / count as f64).round();
+            let rect = NSRect::new(
+                NSPoint::new(x, 0.0),
+                NSSize::new(end - x, bounds.size.height),
+            );
+            let _: () = msg_send![background, setFill];
+            let _: () = msg_send![class!(NSBezierPath), fillRect: rect];
+            let _: () = msg_send![border, setStroke];
+            let path: id = msg_send![class!(NSBezierPath), bezierPathWithRect: NSRect::new(NSPoint::new(x+0.5,0.5),NSSize::new((end-x-1.0).max(0.0),(bounds.size.height-1.0).max(0.0)))];
+            let _: () = msg_send![path, setLineWidth: 1.0_f64];
+            let _: () = msg_send![path, stroke];
+            let attrs: id = msg_send![class!(NSMutableDictionary), dictionary];
+            for (name, value) in [("NSFont", tab_title_font()), ("NSColor", text)] {
+                let attr = NSString::alloc(nil).init_str(name);
+                let _: () = msg_send![attrs, setObject: value forKey: attr];
+                let _: () = msg_send![attr, release];
+            }
+            let paragraph: id = msg_send![class!(NSMutableParagraphStyle), new];
+            let _: () = msg_send![paragraph, setLineBreakMode: 4_u64]; // truncate tail
+            let attr = NSString::alloc(nil).init_str("NSParagraphStyle");
+            let _: () = msg_send![attrs, setObject: paragraph forKey: attr];
+            let _: () = msg_send![attr, release];
+            let _: () = msg_send![paragraph, release];
+            let title = NSString::alloc(nil).init_str(&key.title);
+            let text_rect = NSRect::new(
+                NSPoint::new(x + 4.0, (bounds.size.height - 15.0) / 2.0),
+                NSSize::new((end - x - 8.0).max(0.0), 16.0),
+            );
+            let _: () = msg_send![title, drawInRect: text_rect withAttributes: attrs];
+            let _: () = msg_send![title, release];
+        }
+    }
+}
+
+extern "C" fn accepts_first_mouse(_: &Object, _: Sel, _: id) -> cocoa::base::BOOL {
+    YES
+}
+extern "C" fn flipped(_: &Object, _: Sel) -> cocoa::base::BOOL {
+    YES
+}
+
+extern "C" fn title_down(view: &Object, _: Sel, event: id) {
+    unsafe {
+        let state = state(view);
+        let location: NSPoint = msg_send![event, locationInWindow];
+        let bounds: NSRect = msg_send![view, bounds];
+        let index = tab_at(location.x, bounds.size.width, state.tabs.len());
+        let token = state.token;
+        if let Some(cursor) = event_cursor_position_ax(event) {
+            crate::events::with_manager(|m| m.begin_decoration_drag(token, index, cursor, false));
+        }
+    }
+}
+
+extern "C" fn title_right_down(view: &Object, _: Sel, event: id) {
+    unsafe {
+        let state = state(view);
+        let token = state.token;
+        if let Some(cursor) = event_cursor_position_ax(event) {
+            let index = state
+                .tabs
+                .iter()
+                .position(|key| *key == state.active)
+                .unwrap_or(0);
+            crate::events::with_manager(|m| m.begin_decoration_drag(token, index, cursor, true));
+        }
+    }
+}
+
+extern "C" fn title_drag(_: &Object, _: Sel, event: id) {
+    unsafe {
+        if let Some(cursor) = event_cursor_position_ax(event) {
+            crate::events::with_manager(|m| m.update_decoration_drag(cursor));
+        }
+    }
+}
+
+extern "C" fn title_up(_: &Object, _: Sel, event: id) {
+    unsafe {
+        if let Some(cursor) = event_cursor_position_ax(event) {
+            crate::events::with_manager(|m| {
+                m.update_decoration_drag(cursor);
+                m.end_decoration_drag();
+            });
+        }
+        crate::events::schedule_refresh_next_run_loop();
+    }
+}
+
+fn tab_at(x: f64, width: f64, count: usize) -> usize {
+    if count == 0 || width <= 0.0 {
+        return 0;
+    }
+    ((x.max(0.0) / width * count as f64).floor() as usize).min(count - 1)
+}
+
+unsafe fn title_view_class() -> &'static Class {
+    static CLASS: OnceLock<&'static Class> = OnceLock::new();
+    CLASS.get_or_init(|| {
+        let mut decl = ClassDecl::new("I3OsxWindowTitleView", class!(NSView)).unwrap();
+        decl.add_ivar::<usize>("decorationState");
+        decl.add_method(
+            sel!(drawRect:),
+            draw_title as extern "C" fn(&Object, Sel, NSRect),
+        );
+        decl.add_method(
+            sel!(acceptsFirstMouse:),
+            accepts_first_mouse as extern "C" fn(&Object, Sel, id) -> cocoa::base::BOOL,
+        );
+        decl.add_method(
+            sel!(isFlipped),
+            flipped as extern "C" fn(&Object, Sel) -> cocoa::base::BOOL,
+        );
+        decl.add_method(
+            sel!(mouseDown:),
+            title_down as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
+            sel!(rightMouseDown:),
+            title_right_down as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
+            sel!(mouseDragged:),
+            title_drag as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(
+            sel!(rightMouseDragged:),
+            title_drag as extern "C" fn(&Object, Sel, id),
+        );
+        decl.add_method(sel!(mouseUp:), title_up as extern "C" fn(&Object, Sel, id));
+        decl.add_method(
+            sel!(rightMouseUp:),
+            title_up as extern "C" fn(&Object, Sel, id),
+        );
+        decl.register()
+    })
+}
+
+struct MoveRequest {
+    element: usize,
+    target: Frame,
+}
+impl Drop for MoveRequest {
+    fn drop(&mut self) {
+        unsafe {
+            CFRelease(self.element as CFTypeRef);
+        }
+    }
+}
+
+#[derive(Default)]
+struct PendingMove {
+    requests: HashMap<usize, MoveRequest>,
+    order: std::collections::VecDeque<usize>,
+    stop: bool,
+}
+
+/// Single pending write: a slow AX application cannot build an unbounded drag queue.
+pub(crate) struct GeometryWorker {
+    shared: Arc<(Mutex<PendingMove>, Condvar)>,
+}
+impl GeometryWorker {
+    pub(crate) fn new() -> Self {
+        let shared = Arc::new((Mutex::new(PendingMove::default()), Condvar::new()));
+        let worker = shared.clone();
+        std::thread::Builder::new()
+            .name("i3osx-floating-geometry".into())
+            .spawn(move || {
+                loop {
+                    let request = {
+                        let (lock, ready) = &*worker;
+                        let mut pending = lock.lock().unwrap();
+                        while pending.requests.is_empty() && !pending.stop {
+                            pending = ready.wait(pending).unwrap();
+                        }
+                        if pending.stop {
+                            break;
+                        }
+                        let element = pending.order.pop_front().unwrap();
+                        pending.requests.remove(&element).unwrap()
+                    };
+                    unsafe {
+                        let _pool = AutoreleasePoolGuard::new();
+                        let _ = set_ax_frame(request.element as AXUIElementRef, request.target);
+                        dispatch_async_f(
+                            dispatch_get_main_queue(),
+                            ptr::null_mut(),
+                            geometry_committed,
+                        );
+                    }
+                }
+            })
+            .expect("floating geometry worker");
+        Self { shared }
+    }
+    pub(crate) unsafe fn submit(&self, element: AXUIElementRef, target: Frame) {
+        CFRetain(element as CFTypeRef);
+        let (lock, ready) = &*self.shared;
+        let mut pending = lock.lock().unwrap();
+        let key = element as usize;
+        if !pending.requests.contains_key(&key) {
+            pending.order.push_back(key);
+        }
+        pending.requests.insert(
+            key,
+            MoveRequest {
+                element: element as usize,
+                target,
+            },
+        );
+        ready.notify_one();
+    }
+
+    pub(crate) fn cancel_pending(&self) {
+        let mut pending = self.shared.0.lock().unwrap();
+        pending.requests.clear();
+        pending.order.clear();
+    }
+}
+impl Drop for GeometryWorker {
+    fn drop(&mut self) {
+        let (lock, ready) = &*self.shared;
+        let mut pending = lock.lock().unwrap();
+        pending.stop = true;
+        pending.requests.clear();
+        pending.order.clear();
+        ready.notify_one();
+    }
+}
+
+unsafe extern "C" {
+    static _dispatch_main_q: libc::c_void;
+    fn dispatch_async_f(
+        queue: *mut libc::c_void,
+        context: *mut libc::c_void,
+        work: extern "C" fn(*mut libc::c_void),
+    );
+}
+
+unsafe fn dispatch_get_main_queue() -> *mut libc::c_void {
+    ptr::addr_of!(_dispatch_main_q).cast_mut()
+}
+
+extern "C" fn geometry_committed(_: *mut libc::c_void) {
+    unsafe {
+        crate::events::schedule_refresh_next_run_loop();
+    }
+}
+
+/// Draw the actual title implementation into an offscreen bitmap. No owner frame,
+/// focus, preference, panel ordering, or on-screen input is changed by this probe.
+pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
+    let spec = DecorationSpec {
+        owner: owner.clone(),
+        floating: true,
+        tabs: vec![owner.key()],
+        replacement: None,
+        focused: true,
+    };
+    let bounds = geometry(owner.frame, Some(22.0), None, 2.0, 0.5, true);
+    let decoration = WindowDecoration::new(1, &spec, bounds);
+    let supports_ordering: cocoa::base::BOOL =
+        msg_send![decoration.panel, respondsToSelector: sel!(orderWindow:relativeTo:)];
+    if supports_ordering == NO {
+        return Err("owner-relative NSPanel ordering selector unavailable".into());
+    }
+    let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(400.0, 22.0));
+    let _: () = msg_send![decoration.panel, setContentSize: rect.size];
+    let _: () = msg_send![decoration.view, setFrame: rect];
+    let bitmap: id = msg_send![decoration.view, bitmapImageRepForCachingDisplayInRect: rect];
+    if bitmap == nil {
+        return Err("offscreen title bitmap unavailable".into());
+    }
+    let _: () = msg_send![decoration.view, cacheDisplayInRect: rect toBitmapImageRep: bitmap];
+    let color: id = msg_send![bitmap, colorAtX: 200_i64 y: 3_i64];
+    if color == nil {
+        return Err("offscreen title pixel unavailable".into());
+    }
+    let alpha: f64 = msg_send![color, alphaComponent];
+    if alpha < 0.95 {
+        return Err(format!(
+            "offscreen title did not draw an opaque background (alpha={alpha})"
+        ));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn live_tracking_preserves_caption_offset_while_owner_moves_and_resizes() {
+        let old = Frame {
+            x: -500.0,
+            y: 200.0,
+            width: 600.0,
+            height: 400.0,
+        };
+        let new = Frame {
+            x: -499.5,
+            y: 210.0,
+            width: 700.0,
+            height: 450.0,
+        };
+        let initial = geometry(old, Some(22.0), None, 2.0, 0.5, true);
+        let followed = follow_geometry(initial, old, new);
+        assert_eq!(followed.title.unwrap().y, new.y - 22.0);
+        assert_eq!(followed.title.unwrap().width, 700.0);
+        assert_eq!(followed.title.unwrap().height, 22.0);
+        assert_eq!(followed.outer.x, new.x - 1.5);
+        assert_eq!(followed.outer.height, 475.0);
+        assert!(decoration_frame_changed(
+            old,
+            Frame {
+                x: old.x + 0.5,
+                ..old
+            }
+        ));
+        assert!(!decoration_frame_changed(old, old));
+    }
+
+    #[test]
+    fn border_overlap_covers_the_antialiased_seam_without_extra_screen_gap() {
+        let owner = Frame {
+            x: 100.0,
+            y: 200.0,
+            width: 600.0,
+            height: 400.0,
+        };
+        let bounds = geometry(owner, None, None, 2.0, 0.5, true);
+        assert_eq!(bounds.outer.x + 2.0, owner.x + 0.5);
+        assert_eq!(bounds.outer.width, 603.0);
+    }
+    #[test]
+    fn replacement_does_not_add_an_external_caption_or_move_the_client() {
+        let owner = Frame {
+            x: 100.0,
+            y: 200.0,
+            width: 600.0,
+            height: 400.0,
+        };
+        let external = geometry(owner, Some(22.0), None, 2.0, 0.0, true);
+        let replaced = geometry(owner, Some(22.0), Some(28.0), 2.0, 0.0, true);
+        assert_eq!(external.outer.y, 176.0);
+        assert_eq!(external.outer.height, 426.0);
+        assert_eq!(replaced.outer.y, 198.0);
+        assert_eq!(replaced.outer.height, 404.0);
+        assert_eq!(replaced.title.unwrap().height, 28.0);
+    }
+    #[test]
+    fn clamp_reserves_caption_and_border_on_negative_origin_display() {
+        let usable = Frame {
+            x: -1200.0,
+            y: -800.0,
+            width: 1200.0,
+            height: 750.0,
+        };
+        let frame = clamp_floating_frame(
+            Frame {
+                x: -1300.0,
+                y: -900.0,
+                width: 800.0,
+                height: 600.0,
+            },
+            usable,
+            22.0,
+            2.0,
+        );
+        assert_eq!(frame.x, -1198.0);
+        assert_eq!(frame.y, -776.0);
+        assert!(frame.y + frame.height + 2.0 <= usable.y + usable.height);
+    }
+    #[test]
+    fn decoration_rules_override_in_order_without_changing_layout_membership() {
+        let config: AppConfig = toml::from_str(
+            r#"
+            [[decoration_rules]]
+            bundle_id = "app.test"
+            enabled = false
+            [[decoration_rules]]
+            bundle_id = "app.test"
+            title_contains = "document"
+            enabled = true
+            titlebar_mode = "replace"
+            native_titlebar_height = 28
+        "#,
+        )
+        .unwrap();
+        assert!(!policy_for_identity(&config, Some("app.test"), "preferences").enabled);
+        let document = policy_for_identity(&config, Some("app.test"), "document");
+        assert!(document.enabled);
+        assert_eq!(document.native_height, Some(28.0));
+        assert_eq!(document.mode, TitlebarMode::Replace);
+    }
+    #[test]
+    fn tab_hit_testing_clamps_edges_to_stable_member_indices() {
+        assert_eq!(tab_at(-1.0, 300.0, 3), 0);
+        assert_eq!(tab_at(101.0, 300.0, 3), 1);
+        assert_eq!(tab_at(300.0, 300.0, 3), 2);
+    }
+}

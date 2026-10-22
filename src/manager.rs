@@ -1,4 +1,6 @@
 use crate::config::*;
+use crate::corners::CornerPreference;
+use crate::decoration::{self, DecorationPolicy, DecorationSpec, Decorations, GeometryWorker};
 use crate::events::ax_observer_callback;
 use crate::layout::*;
 use crate::model::*;
@@ -6,6 +8,8 @@ use crate::native::*;
 use crate::overlay::TabOverlay;
 use core_foundation::base::{CFRelease, CFRetain, CFTypeRef};
 use libc::pid_t;
+use objc::{sel, sel_impl};
+use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::process::Command;
 use std::ptr;
@@ -127,6 +131,18 @@ struct ObservedWindowIdentity {
     key: WindowKey,
 }
 
+struct FloatingGroup {
+    members: Vec<PersistentWindowKey>,
+    active: Option<WindowKey>,
+}
+
+struct DecorationDrag {
+    key: WindowKey,
+    origin: Frame,
+    cursor: (f64, f64),
+    resize: bool,
+}
+
 impl ObservedWindowIdentity {
     unsafe fn new(element: AXUIElementRef, key: WindowKey) -> Self {
         CFRetain(element as CFTypeRef);
@@ -145,6 +161,16 @@ impl Drop for ObservedWindowIdentity {
 pub(crate) struct WindowManager {
     pub(crate) overlays: Vec<TabOverlay>,
     pub(crate) windows: Vec<ManagedWindow>,
+    pub(crate) floating_inventory: Vec<ManagedWindow>,
+    decorations: RefCell<Decorations>,
+    decoration_policies: HashMap<WindowKey, (DecorationPolicy, Option<f64>)>,
+    native_focused: Option<WindowKey>,
+    previous_floating_focus: Option<WindowKey>,
+    last_floating_focus: Option<WindowKey>,
+    floating_groups: Vec<FloatingGroup>,
+    decoration_drag: Option<DecorationDrag>,
+    geometry_worker: GeometryWorker,
+    corners: CornerPreference,
     pub(crate) focused: Option<ManagedWindow>,
     focused_is_authoritative: bool,
     pub(crate) config: AppConfig,
@@ -176,9 +202,393 @@ pub(crate) struct WindowManager {
 }
 
 impl WindowManager {
+    unsafe fn prepare_decorations(&mut self) {
+        let mut policies = HashMap::new();
+        for window in &self.floating_inventory {
+            let policy = decoration::policy_for(&self.config, window);
+            let replacement = if policy.enabled {
+                decoration::replacement_height(window, policy)
+            } else {
+                None
+            };
+            policies.insert(window.key(), (policy, replacement));
+        }
+        self.decoration_policies = policies;
+        // Reserve room only when a floater is first decorated or ends a drag. Never
+        // fight a native drag, resize, or fullscreen transition with corrective writes.
+        let screens = screen_infos();
+        let mouse_down: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
+        if mouse_down == 0 && self.decoration_drag.is_none() {
+            for window in &mut self.floating_inventory {
+                let Some((policy, replacement)) = self.decoration_policies.get(&window.key())
+                else {
+                    continue;
+                };
+                if !policy.enabled {
+                    continue;
+                }
+                let Some(index) = screen_index_for_frame(&screens, window.frame) else {
+                    continue;
+                };
+                let above = if replacement.is_none() && self.config.decorations.floating_titlebar {
+                    self.config.decorations.title_height()
+                } else {
+                    0.0
+                };
+                let usable = frame_with_bottom_padding(screens[index].frame, self.bottom_padding);
+                let target = decoration::clamp_floating_frame(
+                    window.frame,
+                    usable,
+                    above,
+                    self.config.decorations.border_width()
+                        - self.config.decorations.border_overlap(),
+                );
+                if frame_needs_update(window.frame, target) {
+                    self.geometry_worker.submit(window.element, target);
+                }
+            }
+        }
+    }
+
+    pub(crate) unsafe fn refresh_decorations(&self) {
+        self.paint_decorations(true);
+    }
+
+    pub(crate) unsafe fn refresh_decorations_passive(&self) {
+        self.paint_decorations(false);
+    }
+
+    pub(crate) unsafe fn poll_decorations(&mut self) {
+        let buttons: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
+        if buttons == 0 && self.decoration_drag.take().is_some() {
+            crate::events::schedule_refresh_next_run_loop();
+        }
+        if buttons != 0 {
+            self.track_decoration_frames();
+        } else {
+            self.refresh_decorations_passive();
+        }
+    }
+
+    pub(crate) unsafe fn track_decoration_frames(&self) {
+        if self.paused || self.space_overlay_suppressed || self.fullscreen_overlay_suppressed {
+            return;
+        }
+        self.decorations.borrow_mut().track_live();
+    }
+
+    pub(crate) unsafe fn window_server_decorations_changed(&self, leaving: &[u32], reorder: bool) {
+        for &id in leaving {
+            self.decorations.borrow_mut().window_leaving(id);
+        }
+        if reorder || !leaving.is_empty() {
+            self.paint_decorations(reorder);
+        } else {
+            self.track_decoration_frames();
+        }
+    }
+
+    unsafe fn paint_decorations(&self, reorder: bool) {
+        if self.paused
+            || self.space_overlay_suppressed
+            || self.fullscreen_overlay_suppressed
+            || !self.config.decorations.enabled
+        {
+            self.decorations.borrow().hide();
+            return;
+        }
+        let snapshots = cg_window_snapshots();
+        let mut specs = Vec::new();
+        for (floating, windows) in [(true, &self.floating_inventory)] {
+            for window in windows {
+                let key = window.key();
+                let Some((policy, replacement)) = self.decoration_policies.get(&key) else {
+                    continue;
+                };
+                if !policy.enabled {
+                    continue;
+                }
+                let Some(snapshot) = snapshots
+                    .iter()
+                    .find(|s| Some(s.window_id) == window.window_id && s.owner_pid == window.pid)
+                else {
+                    continue;
+                };
+                let mut tabs = vec![key.clone()];
+                if floating
+                    && let Some(group) = self
+                        .floating_groups
+                        .iter()
+                        .find(|g| g.members.iter().any(|p| p.matches_runtime(&key)))
+                {
+                    let available: Vec<_> = group
+                        .members
+                        .iter()
+                        .filter_map(|p| {
+                            self.floating_inventory
+                                .iter()
+                                .find(|w| p.matches_runtime(&w.key()))
+                        })
+                        .collect();
+                    let active = group
+                        .active
+                        .as_ref()
+                        .and_then(|active| available.iter().find(|w| w.key() == *active))
+                        .or_else(|| available.first());
+                    if active.is_some_and(|active| active.key() != key) {
+                        continue;
+                    }
+                    tabs = available.iter().map(|w| w.key()).collect();
+                }
+                let mut owner = window.clone();
+                owner.frame = owner
+                    .window_id
+                    .and_then(|id| crate::window_events::live_bounds(id))
+                    .unwrap_or(snapshot.frame);
+                specs.push(DecorationSpec {
+                    owner,
+                    floating,
+                    tabs,
+                    replacement: *replacement,
+                    focused: self.native_focused.as_ref() == Some(&key),
+                });
+            }
+        }
+        crate::window_events::watch(specs.iter().filter_map(|s| s.owner.window_id).collect());
+        self.decorations
+            .borrow_mut()
+            .sync(specs, &self.config, reorder);
+    }
+
+    unsafe fn reconcile_floating_groups(&mut self) {
+        if let Some(focused) = &self.native_focused
+            && self.floating_inventory.iter().any(|w| w.key() == *focused)
+        {
+            if self.last_floating_focus.as_ref() != Some(focused) {
+                self.previous_floating_focus = self.last_floating_focus.replace(focused.clone());
+            }
+        }
+        for group in &mut self.floating_groups {
+            let available: Vec<_> = group
+                .members
+                .iter()
+                .filter_map(|p| {
+                    self.floating_inventory
+                        .iter()
+                        .find(|w| p.matches_runtime(&w.key()))
+                })
+                .collect();
+            if available.is_empty() {
+                continue;
+            }
+            let native_active = self
+                .native_focused
+                .as_ref()
+                .and_then(|key| available.iter().find(|w| w.key() == *key));
+            let active = native_active
+                .or_else(|| {
+                    group
+                        .active
+                        .as_ref()
+                        .and_then(|key| available.iter().find(|w| w.key() == *key))
+                })
+                .unwrap_or(&available[0]);
+            group.active = Some(active.key());
+            let active_frame = ax_frame(active.element).unwrap_or(active.frame);
+            for member in &available {
+                if member.key() != active.key() && frame_needs_update(member.frame, active_frame) {
+                    // Group membership deliberately shares a frame; independent floaters
+                    // never enter this path. The active app's accepted size wins.
+                    let _ = set_ax_frame(member.element, active_frame);
+                }
+            }
+        }
+    }
+
+    pub(crate) unsafe fn join_floating_group(&mut self) {
+        let Some(focused) = discover_frontmost_focus().and_then(|focused| {
+            self.floating_inventory
+                .iter()
+                .find(|w| w.same_window(&focused))
+                .cloned()
+        }) else {
+            eprintln!("i3osx: float a window before joining a floating tab group");
+            return;
+        };
+        let screens = screen_infos();
+        let focused_screen = screen_index_for_frame(&screens, focused.frame);
+        let peer = self
+            .previous_floating_focus
+            .as_ref()
+            .and_then(|key| {
+                self.floating_inventory
+                    .iter()
+                    .find(|w| w.key() == *key && w.key() != focused.key())
+            })
+            .filter(|w| screen_index_for_frame(&screens, w.frame) == focused_screen)
+            .or_else(|| {
+                self.floating_inventory.iter().find(|w| {
+                    w.key() != focused.key()
+                        && screen_index_for_frame(&screens, w.frame) == focused_screen
+                })
+            })
+            .cloned();
+        let Some(peer) = peer else {
+            eprintln!("i3osx: no other floating window on this display to join");
+            return;
+        };
+        let key = focused.key();
+        let peer_key = peer.key();
+        self.detach_floating_key(&key);
+        if let Some(group) = self
+            .floating_groups
+            .iter_mut()
+            .find(|g| g.members.iter().any(|p| p.matches_runtime(&peer_key)))
+        {
+            group.members.push(key.persistent());
+            group.active = Some(key.clone());
+        } else {
+            self.floating_groups.push(FloatingGroup {
+                members: vec![peer_key.persistent(), key.persistent()],
+                active: Some(key.clone()),
+            });
+        }
+        let _ = set_ax_frame(focused.element, peer.frame);
+        self.native_focused = Some(key);
+        self.claim_native_focus(&focused);
+        self.persist_state();
+        self.refresh();
+    }
+
+    fn detach_floating_key(&mut self, key: &WindowKey) {
+        for group in &mut self.floating_groups {
+            group.members.retain(|p| !p.matches_runtime(key));
+            if group.active.as_ref() == Some(key) {
+                group.active = None;
+            }
+        }
+        self.floating_groups.retain(|g| g.members.len() > 1);
+    }
+
+    pub(crate) unsafe fn leave_floating_group(&mut self) {
+        if let Some(focused) = discover_frontmost_focus() {
+            self.detach_floating_key(&focused.key());
+            self.persist_state();
+            self.refresh();
+        }
+    }
+
+    pub(crate) unsafe fn begin_decoration_drag(
+        &mut self,
+        token: u64,
+        tab: usize,
+        cursor: (f64, f64),
+        resize: bool,
+    ) {
+        if self.paused || self.space_overlay_suppressed || self.fullscreen_overlay_suppressed {
+            return;
+        }
+        let target = self.decorations.borrow().target(token, tab);
+        let Some((key, floating, selected_active)) = target else {
+            return;
+        };
+        let window = self
+            .floating_inventory
+            .iter()
+            .chain(&self.windows)
+            .find(|w| w.key() == key)
+            .cloned();
+        let Some(window) = window else {
+            return;
+        };
+        self.native_focused = Some(key.clone());
+        self.claim_native_focus(&window);
+        for group in &mut self.floating_groups {
+            if group.members.iter().any(|p| p.matches_runtime(&key)) {
+                group.active = Some(key.clone());
+            }
+        }
+        // Switching a tab changes the companion's owner. Do not leave a drag
+        // captured by the old panel while that panel is being replaced.
+        if floating && selected_active {
+            let origin = ax_frame(window.element).unwrap_or(window.frame);
+            self.decoration_drag = Some(DecorationDrag {
+                key,
+                origin,
+                cursor,
+                resize,
+            });
+            crate::events::start_decoration_tracking();
+        }
+        self.refresh_decorations();
+    }
+
+    pub(crate) unsafe fn update_decoration_drag(&mut self, cursor: (f64, f64)) {
+        let Some(drag) = &self.decoration_drag else {
+            return;
+        };
+        let Some(window) = self.floating_inventory.iter().find(|w| w.key() == drag.key) else {
+            return;
+        };
+        let delta = (cursor.0 - drag.cursor.0, cursor.1 - drag.cursor.1);
+        let target = if drag.resize {
+            Frame {
+                width: (drag.origin.width + delta.0).max(220.0),
+                height: (drag.origin.height + delta.1).max(140.0),
+                ..drag.origin
+            }
+        } else {
+            Frame {
+                x: drag.origin.x + delta.0,
+                y: drag.origin.y + delta.1,
+                ..drag.origin
+            }
+        };
+        self.geometry_worker.submit(window.element, target);
+    }
+
+    pub(crate) fn end_decoration_drag(&mut self) {
+        self.decoration_drag = None;
+    }
+
+    pub(crate) unsafe fn decoration_geometry_changed(&mut self, element: AXUIElementRef) -> bool {
+        if let Some(window) = self
+            .floating_inventory
+            .iter_mut()
+            .find(|w| ax_elements_equal(w.element, element))
+        {
+            if let Some(frame) = window
+                .window_id
+                .and_then(|id| crate::window_events::live_bounds(id))
+                .or_else(|| ax_frame(element))
+            {
+                window.frame = frame;
+                if let Some(id) = window.window_id {
+                    self.decorations.borrow_mut().track_frame(id, frame);
+                }
+            }
+            return true;
+        }
+        false
+    }
+
     pub(crate) unsafe fn new(bottom_padding: f64) -> Self {
         let config = load_config();
         let state = load_state();
+        let mut corners = CornerPreference::new();
+        corners.reconcile(
+            config.decorations.corner_mode,
+            config.decorations.corner_radius(),
+        );
+        let floating_groups = state
+            .floating_groups
+            .iter()
+            .filter(|g| g.len() > 1)
+            .map(|members| FloatingGroup {
+                members: members.clone(),
+                active: None,
+            })
+            .collect();
         let persisted_split_forests = if state.split_forests.is_empty() {
             state
                 .split_roots
@@ -191,6 +601,16 @@ impl WindowManager {
         Self {
             overlays: Vec::new(),
             windows: Vec::new(),
+            floating_inventory: Vec::new(),
+            decorations: RefCell::new(Decorations::default()),
+            decoration_policies: HashMap::new(),
+            native_focused: None,
+            previous_floating_focus: None,
+            last_floating_focus: None,
+            floating_groups,
+            decoration_drag: None,
+            geometry_worker: GeometryWorker::new(),
+            corners,
             focused: None,
             focused_is_authoritative: false,
             config,
@@ -228,7 +648,9 @@ impl WindowManager {
             self.begin_screen_parameters_change();
             return;
         }
-        if self.split_resize_session.is_some() || self.external_window_drag.enforcement_suspended()
+        if self.split_resize_session.is_some()
+            || self.external_window_drag.enforcement_suspended()
+            || self.decoration_drag.is_some()
         {
             return;
         }
@@ -246,6 +668,7 @@ impl WindowManager {
         }
         self.remember_space_splits(&previous_signature);
         let ax_focus = discover_frontmost_focus();
+        self.native_focused = ax_focus.as_ref().map(ManagedWindow::key);
         let focused_fullscreen = ax_focus
             .as_ref()
             .is_some_and(|window| ax_bool(window.element, "AXFullScreen").unwrap_or(false));
@@ -267,7 +690,10 @@ impl WindowManager {
             crate::spacebar::show_panels();
             return;
         }
-        let discovered_windows = discover_windows(&self.config, &self.floating_windows);
+        let (discovered_windows, floating_inventory) =
+            discover_window_inventory(&self.config, &self.floating_windows);
+        self.floating_inventory = floating_inventory;
+        self.reconcile_floating_groups();
         if discovered_windows.len() != self.windows.len() {
             eprintln!(
                 "i3osx: managed window count changed {} -> {}",
@@ -277,6 +703,7 @@ impl WindowManager {
         }
         let previous_windows = std::mem::replace(&mut self.windows, discovered_windows);
         self.stabilize_runtime_identities(&previous_windows);
+        self.prepare_decorations();
         self.stabilize_chrome_identities();
         let tabbed_window_handoff =
             self.stabilize_tabbed_window_focus(&previous_windows, ax_focus.as_ref());
@@ -409,6 +836,7 @@ impl WindowManager {
         self.apply_layout(&screens, &groups);
         self.update_overlays(&screens, &groups);
         self.remember_chrome_identities();
+        self.refresh_decorations();
         self.remember_space_splits(&current_signature);
         if state_changed {
             self.persist_state();
@@ -698,6 +1126,7 @@ impl WindowManager {
             application_name.as_deref(),
         );
         if self.windows[index].title == title {
+            self.refresh_decorations();
             return true;
         }
 
@@ -728,13 +1157,27 @@ impl WindowManager {
         let focused = self
             .windows
             .iter()
+            .chain(self.floating_inventory.iter())
             .find(|window| ax_elements_equal(window.element, focused_element))
             .cloned();
         CFRelease(value);
 
         let Some(focused) = focused else {
+            self.native_focused = None;
+            self.refresh_decorations();
             return false;
         };
+        self.native_focused = Some(focused.key());
+        if self
+            .floating_inventory
+            .iter()
+            .any(|window| window.same_window(&focused))
+        {
+            self.focused_is_authoritative = false;
+            self.reconcile_floating_groups();
+            self.refresh_decorations();
+            return true;
+        }
         let changed = !self.focused_is_authoritative
             || self
                 .focused
@@ -742,6 +1185,7 @@ impl WindowManager {
                 .is_none_or(|current| !current.same_ax_window(&focused));
         self.focused = Some(focused);
         self.focused_is_authoritative = true;
+        self.refresh_decorations();
         if changed {
             self.redraw_overlays_from_cache();
         }
@@ -778,6 +1222,10 @@ impl WindowManager {
             );
             return;
         }
+
+        self.decorations.borrow_mut().remove(&key);
+        self.floating_inventory.retain(|w| w.key() != key);
+        self.detach_floating_key(&key);
 
         if self.forget_split_window(&key) {
             self.persist_state();
@@ -834,6 +1282,11 @@ impl WindowManager {
 
     pub(crate) unsafe fn active_space_changed(&mut self) -> u64 {
         self.cancel_split_resize();
+        self.decoration_drag = None;
+        self.geometry_worker.cancel_pending();
+        // Companion NSWindows are Space-local. Recreate them on the destination
+        // rather than retaining a surface bound to its owner's previous Space.
+        self.decorations.borrow_mut().clear();
         let signature = window_set_signature(&self.windows);
         let focused = self.focused.clone();
         if self.focused_is_authoritative {
@@ -879,8 +1332,10 @@ impl WindowManager {
             return;
         }
 
-        let managed = discover_windows(&self.config, &self.floating_windows)
+        let (tiled, floating) = discover_window_inventory(&self.config, &self.floating_windows);
+        let managed = tiled
             .iter()
+            .chain(&floating)
             .any(|window| window.same_window(&focused));
         if managed {
             self.finish_active_space_change(generation);
@@ -901,18 +1356,21 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn suspend_overlay_input(&self) {
+        self.decorations.borrow().hide();
         for overlay in &self.overlays {
             overlay.suspend_input();
         }
     }
 
     pub(crate) unsafe fn hide_overlays(&self) {
+        self.decorations.borrow().hide();
         for overlay in &self.overlays {
             overlay.hide();
         }
     }
 
     pub(crate) fn begin_screen_parameters_change(&mut self) {
+        self.decorations.borrow_mut().clear();
         self.overlays.clear();
         self.menu_bar_frames.clear();
         self.frame_transitions.clear();
@@ -1094,12 +1552,17 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn ensure_ax_observers(&mut self) {
-        let pids: HashSet<pid_t> = self.windows.iter().map(|window| window.pid).collect();
+        let pids: HashSet<pid_t> = self
+            .windows
+            .iter()
+            .chain(&self.floating_inventory)
+            .map(|window| window.pid)
+            .collect();
         for pid in pids {
             self.ensure_app_observer(pid);
         }
 
-        for window in &self.windows {
+        for window in self.windows.iter().chain(&self.floating_inventory) {
             let key = window.key();
             if self
                 .observed_windows
@@ -1121,6 +1584,8 @@ impl WindowManager {
                 "AXTitleChanged",
                 "AXWindowMiniaturized",
                 "AXWindowDeminiaturized",
+                "AXLayoutChanged",
+                "AXSelectedChildrenChanged",
             ] {
                 registered |= AXObserverAddNotification(
                     *observer,
@@ -1148,6 +1613,11 @@ impl WindowManager {
             tab_order: self.persisted_tab_order.clone(),
             split_roots: Vec::new(),
             split_forests: split_forests.clone(),
+            floating_groups: self
+                .floating_groups
+                .iter()
+                .map(|g| g.members.clone())
+                .collect(),
         };
         self.persisted_split_forests = split_forests;
         save_state(&state);
@@ -1155,11 +1625,25 @@ impl WindowManager {
 
     pub(crate) unsafe fn reload_config(&mut self) {
         self.config = load_config();
+        self.corners.reconcile(
+            self.config.decorations.corner_mode,
+            self.config.decorations.corner_radius(),
+        );
+        self.decorations.borrow_mut().clear();
         self.bottom_padding = crate::spacebar::reload();
         eprintln!("i3osx: reloaded config from {}", config_path().display());
     }
 
     pub(crate) unsafe fn dump_window_diagnostics(&self) {
+        for line in self.decorations.borrow().describe() {
+            eprintln!("i3osx: {line}");
+        }
+        for window in &self.floating_inventory {
+            eprintln!(
+                "i3osx: floating owner pid={} id={:?} title={:?} frame={:?}",
+                window.pid, window.window_id, window.title, window.frame
+            );
+        }
         let screens = screen_infos();
         let groups = build_screen_groups(&screens, &self.windows);
         eprintln!(
@@ -1225,6 +1709,10 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn stop_management(&mut self) {
+        self.decoration_drag = None;
+        self.geometry_worker.cancel_pending();
+        self.decorations.borrow_mut().clear();
+        self.corners.restore();
         self.cancel_split_resize();
         self.paused = true;
         crate::spacebar::hide_panels();
@@ -1880,6 +2368,17 @@ impl WindowManager {
         &mut self,
         element: AXUIElementRef,
     ) -> bool {
+        if let Some(window) = self
+            .floating_inventory
+            .iter_mut()
+            .find(|w| ax_elements_equal(w.element, element))
+        {
+            if let Some(frame) = ax_frame(element) {
+                window.frame = frame;
+            }
+            self.refresh_decorations();
+            return true;
+        }
         let Some(window_index) = self
             .windows
             .iter()
@@ -2043,6 +2542,7 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn update_overlays(&self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {
+        self.refresh_decorations();
         for (screen_index, screen) in screens.iter().enumerate() {
             let Some(space_id) = current_space_id(screen.display_id) else {
                 continue;
@@ -2365,6 +2865,7 @@ impl WindowManager {
 
         let key = window.key().persistent();
         if self.floating_windows.remove(&key) {
+            self.detach_floating_key(&window.key());
             eprintln!("i3osx: disabled floating for '{}'", window.title);
         } else {
             let floating_frame = reasonable_floating_frame(window.frame);
@@ -2529,6 +3030,7 @@ impl WindowManager {
     pub(crate) unsafe fn focus_window(&mut self, index: usize) {
         self.cancel_split_resize();
         let window = self.windows[index].clone();
+        self.native_focused = Some(window.key());
         self.claim_native_focus(&window);
         self.focused = Some(window);
         self.focused_is_authoritative = true;
