@@ -1,6 +1,6 @@
 # Window decorations: Design B and QA
 
-Branch: `feature/i3-window-decorations`. Current runtime: `7741154`.
+Branch: `feature/i3-window-decorations`. Current runtime: `c674cf1`.
 
 The current direction is fully Design B: an external i3 title and square outline around native client chrome. Native headings, toolbars, controls, shadows and client corners remain native. The previous Design C title-coverage and global-corner application paths are removed. Existing config files still load, but `titlebar_mode`, `native_titlebar_height`, `corner_mode` and `corner_radius_points` are retired and ignored. They cannot enable native coverage or a corner override.
 
@@ -12,7 +12,7 @@ Both active and inactive border/title companions match their owner’s WindowSer
 
 Ordinary floaters get a 22-point external heading and a 2-point square outline by default. The outline is input-transparent. Ignored eligible apps start floating and retain decorations. Tiled windows retain the screen tab rows and have no blue client outline.
 
-Dialogs, alerts, sheets and utility windows are accepted as border-only clients. Standard windows that cannot be tiled, and non-document preferences windows in document apps, also enter the floating decoration inventory instead of being discarded. They receive no extra title strip, do not join floating groups and are not clamped or repositioned automatically. Their app retains modal behavior and placement. Per-app decoration exclusions still apply.
+Interactive dialogs, alerts, sheets and utility windows are accepted as border-only clients. Native close/default/cancel controls or actionable content qualify a window; ordinary movable titled windows remain eligible. A floating indicator’s title or nominal movement alone does not qualify it. Display-only overlays such as Caps Lock indicators should remain undecorated; window size alone is not the filter. Standard windows that cannot be tiled, and non-document preferences windows in document apps, also enter the floating decoration inventory instead of being discarded. They receive no extra title strip, do not join floating groups and are not clamped or repositioned automatically. Their app retains modal behavior and placement. Per-app decoration exclusions still apply.
 
 Discovery examines `AXWindows` and attached `AXSheets` / direct window children, bounded to four levels and 256 candidates. A candidate needs a distinct visible CG window at an application level (0–19), with native identity or a matching frame. Shared parent IDs are deduplicated; an embedded alert without its own surface is not independently framed. Menus, tooltips, popovers, minimized/fullscreen windows and system overview surfaces are excluded. Actual per-app alert/preferences/sheet coverage remains manual QA.
 
@@ -20,7 +20,7 @@ Discovery examines `AXWindows` and attached `AXSheets` / direct window children,
 
 Native movement notifications sample fresh single-window server geometry inline. A mutex serializes the complete read/write with a user-interactive fallback worker, preventing old samples from rewinding newer ones. The active owner is sampled up to 120 Hz during a gesture, with idle order checks every 100 ms. Both companion positions and owner-relative strata/order commit together; only our own surfaces are moved. AppKit handles drawing, resizing, lifecycle and cached-origin reconciliation at handoff.
 
-Mouse-down immediately repaints cached border/title focus. Pointer ownership drives tracking and appearance through dragging; release retains it until fresh native focus is read. Cached pre-drag focus cannot immediately revive the previous window, and background-app AX focus events are ignored. This does not send native focus commands for content clicks or add AX discovery to the motion path.
+Focus reconciliation first resolves the actual focused control’s containing window, with app focused/main-window fallback, then matches it to the discovered native identity. Focused-control notifications update cached chrome without full discovery. This lets Settings/About-style auxiliary borders follow real focus even if the app’s focused-window attribute still names a document. Mouse-down immediately repaints cached border/title focus. Pointer ownership drives tracking and appearance through dragging; release retains it until fresh native focus is read. Cached pre-drag focus cannot immediately revive the previous window, and background-app AX focus events are ignored. This does not send native focus commands for content clicks or add AX discovery to the motion path.
 
 Inactive owners stop geometry/stack sampling after a main-thread owner-relative reconciliation. Their title, style, visibility and lifecycle monitoring remain. Activation resynchronizes geometry. Overview entry hides registered surfaces through the server, cancels pending managed geometry and blocks recreation until exit. No GPU reduction or visual latency value was measured.
 
@@ -57,15 +57,17 @@ just smoke
 just status
 ```
 
-119 tests, formatting and both builds pass. Signed preflight and installed smoke pass. Probes check hidden title drawing and focus color handoff, 32 hidden move/resize steps, 64 paired direct moves and AppKit handoff, and 16 main-blocked inline/idle owner-relative hierarchy cases. A simulated system surface at 101 must cover both companions and top tabs; the status probe stays 502. Inactive relative-order reconciliation allows AppKit presentation to settle. Culling and isolated overview hide/pause/restore pass.
+120 tests, formatting and both builds pass. Signed preflight and installed smoke pass. Probes check hidden title drawing and five focus-color phases across an ordinary window and a border-only dialog, including gaining and losing active state without adding a title, 32 hidden move/resize steps, 64 paired direct moves and AppKit handoff, and 16 main-blocked inline/idle owner-relative hierarchy cases. A simulated system surface at 101 must cover both companions and top tabs; the status probe stays 502. Inactive relative-order reconciliation allows AppKit presentation to settle. Culling and isolated overview hide/pause/restore pass.
 
 Only the probes’ own invisible windows are manipulated. No user app is clicked, focused, moved, resized or restarted; no real Mission Control or app switcher is invoked. The temporary signed diagnostic copies verify geometry correctness, not end-to-end foreign-window dragging. Their execution-context sensitivity remains unresolved and recorded in `deployment-smoke.txt`.
 
-Latest inventory: one display, two tiled windows, one floater, zero border-only clients. Thus real client-window acceptance remains open despite passing classification/geometry tests. See [current evidence](evidence/design-b-client-windows.json), [deployment history](deployment-smoke.txt) and [HTML review](retromac-i3-window-decorations-review.html).
+Latest inventory: one display, one tiled window, two floaters, zero border-only clients. Thus real client-window acceptance remains open despite passing classification/geometry tests. See [current evidence](evidence/design-b-client-windows.json), [deployment history](deployment-smoke.txt) and [HTML review](retromac-i3-window-decorations-review.html).
 
 ## Manual acceptance
 
 - Use Cmd-Tab with a focused floater and verify no border/title clips it. Enter/exit Mission Control and check top tabs hide and restore. Status placement should be unchanged.
-- Open an alert, modal, preferences window and attached sheet in normal apps. Check one border per distinct surface, no extra heading, no forced movement, correct stacking and clean dismissal.
+- Trigger Caps Lock or another display-only indicator and confirm it has no border. Focus/unfocus Settings or About and check active/inactive colors. Open an alert, modal, preferences window and attached sheet in normal apps. Check one border per distinct surface, no extra heading, no forced movement, correct stacking and clean dismissal.
 - Click an inactive window and immediately drag; check immediate focus color, no previous-window flash at release and alignment under workload. Compare native dragging with the managed title.
 - Check float/unfloat, groups, minimize/restore, hide/quit, Spaces/fullscreen and different displays. Reopen an app when convenient to observe restored native corners.
+
+`i3osx --inspect-client-windows` provides read-only role, identity, focus, size and eligibility metadata for the current inventory. It prints no window titles or document content and changes no native focus. It is diagnostic evidence, not visual QA.

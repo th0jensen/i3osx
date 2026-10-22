@@ -4,10 +4,34 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified runtime: 7741154cf682bc23af3ddf85191e8d8956dc8b0c
-Current verified deployment PID: 70149
+Current verified runtime: c674cf1dc379669d1f6767bdbeeae0a3324f8721
+Current verified deployment PID: 72331
 
-Current validation — Design B / safer chrome / client borders:
+Current indicator exclusion / auxiliary focus follow-up — c674cf1:
+- Broad floating/non-movable eligibility admitted display-only indicators.
+  Require native controls/actionable content, or an ordinary movable titled
+  window. Floating title/movement alone does not qualify. Classification tests
+  exclude indicator-like windows while retaining Settings/About/alert controls.
+- Native focus now prefers the focused control's containing window before
+  AXFocusedWindow/AXMainWindow, then canonicalizes to discovered native identity.
+  Focused-control notifications repaint cached chrome without full discovery;
+  existing pointer gesture/release ownership remains.
+- Hidden renderer checks actual RGB/title state for ordinary AND border-only
+  auxiliary windows through five phases, including active dialog focus, old
+  owner deactivation and focus leaving. No auxiliary title becomes visible.
+- just check: PASS, 120 tests, formatting and both builds. Signed preflight,
+  just install and installed just smoke: PASS. Installed PID 72331 survives.
+- Snapshot: 1 display, 1 tiled, 2 floating, 0 border-only clients. Direct bounds
+  32/32, mean 76.2 microseconds/read (read call only, not visual latency).
+- Signed read-only metadata inspection retained the Settings window and resolved
+  the foreground browser identity. No raw titles or document content printed.
+- Live Caps Lock and About were not recreated; actual indicator exclusion and
+  active/inactive appearance remain user QA. Existing Design B, status/top-tab
+  levels, native corners, inactive culling and overview suppression retained.
+- Backup: ~/Library/Application Support/i3osx/deployment-backups/20261022-225546-qa12-indicators-client-focus
+
+Previous validation — Design B / safer chrome / client borders:
+
 - just check: PASS (formatting, 119 tests, debug and release builds).
 - just render-smoke, signed install preflight, just install and just smoke: PASS.
 - Owner-relative border/title strata for active and inactive windows; no fixed

@@ -1,6 +1,6 @@
 {
   "date": "2026-10-22",
-  "runtime": "7741154cf682bc23af3ddf85191e8d8956dc8b0c",
+  "runtime": "c674cf1dc379669d1f6767bdbeeae0a3324f8721",
   "branch": "feature/i3-window-decorations",
   "request": "Remove elevated active chrome and top-tab clipping, retain status placement, revert fully to Design B, add borders for client windows.",
   "implementation": {
@@ -10,33 +10,39 @@
     "status_bar_unchanged": 502,
     "design": "External-only titles around intact native chrome; auxiliary clients border only. Coverage and corner-application code/settings removed. Legacy keys ignored.",
     "clients": "Window/dialog/alert/sheet/utility roles; bounded AXWindows/AXSheets/direct-window-children discovery; visible distinct CG IDs; app layers 0..19. Auxiliary and non-document preferences owners excluded from tiling/grouping/clamping.",
-    "retained": "Serialized inline/worker motion, pointer-focus handoff, inactive culling, Mission Control hide/pause/restore."
+    "retained": "Serialized inline/worker motion, pointer-focus handoff, inactive culling, Mission Control hide/pause/restore.",
+    "indicator_filter": "Require native controls/actionable content, or an ordinary movable titled window. A floating indicator title/movement alone is insufficient. No size-only or app-name blacklist.",
+    "auxiliary_focus": "Prefer focused control ancestry/window before AXFocusedWindow/AXMainWindow; canonicalize to discovered identity. Observe focused-control changes and repaint cached chrome without full discovery."
   },
   "validation": {
-    "checks": "just check: 119 tests, formatting, debug/release builds; render-smoke, signed preflight, install and installed smoke passed.",
+    "checks": "just check: 120 tests, formatting, debug/release builds; render-smoke, signed preflight, install and installed smoke passed.",
     "movement": "64 paired moves plus AppKit handoff; 16 main-blocked cases, 8 inline and 8 idle. Owner levels 0/3/8/19, sublevels 0/17; own chrome matches each.",
     "hierarchy": "Simulated system window at 101 above both companions and top tabs; simulated status remains 502. Inactive relative ordering, sampling suspension and isolated overview hide/pause/restore pass.",
     "corner_restore": "Global NSConvolutionOverride1 absent, matching original baseline; ownership journal absent; old service logged restoration on shutdown.",
-    "installed_pid": 70149,
+    "installed_pid": 72331,
     "snapshot": {
       "displays": 1,
-      "tiled": 2,
-      "floating": 1,
+      "tiled": 1,
+      "floating": 2,
       "border_only_clients": 0
     },
     "bounds_reads": {
       "success": 32,
       "total": 32,
-      "mean_microseconds": 33.4,
+      "mean_microseconds": 76.2,
       "scope": "read-call timing, not visual drag latency"
-    }
+    },
+    "focus_probe": "Five hidden phases check actual RGB and title state for both ordinary and auxiliary border-only windows, including dialog focus gain/loss and previous-owner deactivation; no visible auxiliary title.",
+    "read_only_inspection": "Settings remains eligible; foreground browser native identity resolves correctly. No window title/content was printed. Caps Lock indicator and About dialog were not recreated."
   },
-  "backup": "~/Library/Application Support/i3osx/deployment-backups/20261022-224418-qa11-design-b-clients",
+  "backup": "~/Library/Application Support/i3osx/deployment-backups/20261022-225546-qa12-indicators-client-focus",
   "limits": [
     "No real user window or system overview/switcher was manipulated.",
     "Embedded alerts/sheets without distinct CG surfaces cannot receive an independent outline.",
     "Actual Cmd-Tab, Mission Control and per-app client-window acceptance remain user QA.",
     "Existing app masks may remain cached until the user reopens the app.",
-    "Diagnostic-copy execution-context limitations remain recorded in deployment-smoke.txt."
-  ]
+    "Diagnostic-copy execution-context limitations remain recorded in deployment-smoke.txt.",
+    "Live Caps Lock exclusion and Settings/About focus appearance require user QA; synthetic eligibility/color checks do not establish the exact indicator role on this host."
+  ],
+  "previous_runtime": "7741154cf682bc23af3ddf85191e8d8956dc8b0c"
 }
