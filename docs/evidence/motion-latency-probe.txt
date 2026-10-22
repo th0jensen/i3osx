@@ -1,0 +1,12 @@
+mode=0 direct_on_return=128/128 public_on_return=128/128 level_valid=128/128
+ commit_us p50=11.7 p95=19.0 max=29.4
+ direct_bounds_us p50=0.5 p95=0.7 max=1.6
+ public_bounds_us p50=194.4 p95=353.2 max=17542.8
+ level_us p50=1.1 p95=1.5 max=12.4
+ post_read_settlement_us p50=0.7 p95=1.2 max=7.4
+mode=1 direct_on_return=128/128 public_on_return=128/128 level_valid=128/128
+ commit_us p50=51.7 p95=65.2 max=816.2
+ direct_bounds_us p50=0.5 p95=0.6 max=0.8
+ public_bounds_us p50=134.9 p95=164.3 max=3462.7
+ level_us p50=0.8 p95=1.0 max=1.9
+ post_read_settlement_us p50=0.5 p95=0.6 max=0.9

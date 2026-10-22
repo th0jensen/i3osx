@@ -1,0 +1,40 @@
+{
+  "date": "2026-10-22",
+  "runtime": "50505a8cb48833e9626c8bc863d5435c093ad701",
+  "request": "Cursor Caps Lock popup still receives a border; minor native drag gapping remains; Browser Settings native corners remain round.",
+  "artifact": {
+    "path": "/System/Library/PrivateFrameworks/TextInputUIMacHelper.framework/Versions/A/XPCServices/CursorUIViewService.xpc/Contents/MacOS/CursorUIViewService",
+    "sha256": "983619bb74c6703f48b4dba93e8ef8a4fc06dacc194cd63e5253ad890ed9f6a7",
+    "bundle_id": "com.apple.TextInputUI.xpc.CursorUIViewService"
+  },
+  "rea": {
+    "bundle": "cursor-service-rea.json",
+    "coverage": "Mach-O identity/import/export metadata only; no live popup was captured. Deep search/decompilation provider unavailable (Hopper executable absent; other engines unconfigured). No provider or client configuration changed."
+  },
+  "ordinary_shell_strings": [
+    "Capslock",
+    "Capslock Enabled",
+    "TUICursorUIViewService",
+    "TUINSCapslockAccessoryView",
+    "capslock"
+  ],
+  "passive_probe": {
+    "program": "cursor-accessory-inspect.m",
+    "log": "cursor-accessory-focusability.txt",
+    "result": "No active Caps Lock surface in the 15-second small-window sample. Browser and System Settings ordinary windows support AXMain writes and have native close elements; AXFocused is not writable on these windows. The exact live popup eligibility failure was not captured.",
+    "host_followup": "Ghostty ordinary window has writable AXMain and a real close control; no extra cursor popup AXWindow was present. No input was generated."
+  },
+  "implementation": {
+    "service_exclusion": "Known system cursor-accessory bundle is always ineligible, including if a tiling ignore rule would otherwise opt it into floating inventory.",
+    "eligibility": "A native close/default/cancel attribute must contain an actual AXUIElement, not a null/placeholder value. Otherwise title/movement or actionable children require a writable AXMain/AXFocused attribute or modal status. Nonactivating cursor accessories cannot qualify merely because they contain an action button.",
+    "kept": "Settings/About/dialog native controls still qualify; no size threshold increase and no title/localization matching."
+  },
+  "limits": [
+    "The service binary confirms Caps Lock accessory code, not that a captured decorated popup was owned by it.",
+    "Synthetic eligibility checks pass; actual cursor-popup acceptance is still user QA.",
+    "No logout or app restart is required for eligibility changes; the i3osx service was redeployed.",
+    "Minor rapid native-chrome gapping is user-reported on the prior motion revision and remains unresolved. No prediction or shared foreign movement group is added."
+  ],
+  "user_host": "com.mitchellh.ghostty",
+  "subsequent_corner_authorization": "User authorized restoring square client corners while retaining Design B controls; enabled in 4c38fe6ac2c838647002d704b3c0fcebe7516caf with global radius 0.5 and original absence journaled. No app restarted."
+}

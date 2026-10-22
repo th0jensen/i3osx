@@ -4,10 +4,128 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified runtime: 160927748020ccd5ccc974fe01c55db584d0dbd3
-Current verified deployment PID: 74696
+Current verified runtime: b88f726cc1689b0d265d17ad64721edee04b8d36
+Current verified deployment PID: 82231
 
-Current drag priority / shared tab focus follow-up — 1609277:
+Current P1 native-gap revision — b88f726 (motion change 69b8f93):
+- User made residual rapid native-chrome gap priority one. User separately
+  confirmed square client corners after the corner-only option was enabled.
+- Owned transparent-panel timing: 128 paired moves per commit flag, matching
+  positions for both. Flag 0 median commit 11.7 us vs flag 1 51.7 us; retain 0.
+  Public bounds snapshot observed max 17542.8 us (17.5 ms) on flag-0 pass and
+  3462.7 us on flag-1 pass; direct own-window bounds median 0.5 us in both.
+  These are API durations; cold path/load effects and actual visual drag are
+  not established. Source/output retained in motion-latency-probe.*.
+- Production motion now reads direct SLS bounds/level; public snapshot only
+  optional-read fallback. Serialized inline callbacks retained. Native active
+  fallback budget is 1 ms instead of 4.167 ms; managed AX pointer targets still
+  4.167 ms. No per-sample vector allocation. Stationary order repair ~8 ms,
+  with immediate repair on movement/strata/order events. Inactive culling and
+  overview pause remain. No foreign movement group, prediction or high layer.
+- Tests use public snapshots as an independent position/level oracle, so the
+  faster production reader cannot validate itself through a client cache.
+- just check PASS: 124 tests, formatting, warning-free debug/release builds.
+  just render-smoke, signed preflight, just install and just smoke PASS.
+  Nine focus phases, eight stale-origin repaints, 64 paired moves, 16 main-
+  blocked hierarchy cases, inactive culling and overview-state probes pass.
+- Installed owner read-only sample, 32 each: direct bounds/level p50 87.3 us,
+  p95 101.8, max 140.2; public snapshot p50 462.2, p95 505.7, max 751.1.
+  Separate direct bounds 32/32 mean 37.9 us. These are NOT visual latency.
+- Installed PID 82231 survives; 1 display, 1 tiled, 3 floating, no border-only
+  client visible. Global radius 0.5/journal verified. Corner appearance user-
+  confirmed; native drag improvement, rapid focus and Ghostty popup remain QA.
+- No user window was moved/focused/resized or app restarted by automation.
+- Backup: ~/Library/Application Support/i3osx/deployment-backups/20261022-233156-qa17-priority-native-gap
+
+Previous independent square-client option — 4c38fe6:
+- User identified Ghostty as the host of the Caps Lock cursor popup, and
+  explicitly authorized restoring square client corners while keeping Design B
+  native controls. No native title coverage or retired C config was restored.
+- New square_client_corners boolean defaults false; explicitly true in live
+  config. Global NSConvolutionOverride1=0.5 is verified, with original absence
+  recorded in the durable typed ownership journal before the write. Restoration
+  on opt-out/stop remains conflict-aware. No app was restarted or logged out.
+- Browser must fully quit/reopen when convenient before its Settings mask can
+  be judged. Preference verification is not proof of actual app-specific shape.
+- Passive Ghostty AX metadata: ordinary main window has writable AXMain and
+  a real close element; no separate cursor accessory AXWindow was present.
+- just check PASS (124 tests, formatting, warning-free debug/release builds).
+  just render-smoke, signed preflight and just install PASS. Installed just
+  smoke verifies the global radius/journal plus hidden drawing, nine focus
+  phases, eight no-rewind repaints, 64 moves, 16 hierarchy cases and culling.
+- Installed PID 79949. Exact latest inventory and bounds-read timing follow
+  from installed smoke below. Minor native drag gap remains user-reported;
+  actual cursor exclusion, rapid focus switching and new corners remain QA.
+- Backup: ~/Library/Application Support/i3osx/deployment-backups/20261022-232424-qa16-square-clients
+
+Previous cursor accessory follow-up — 50505a8:
+- Latest user QA: minor rapid native-chrome gapping remains; Caps Lock cursor
+  popup still had a border; Browser Settings native client corners still round.
+  Native drag synchrony is not accepted. This follow-up changes eligibility,
+  not native motion or client corner masks.
+- Known system cursor accessory service is always ineligible:
+  com.apple.TextInputUI.xpc.CursorUIViewService. Shipped Info.plist and strings
+  identify Caps Lock accessory code; see cursor-accessory-followup.json.
+- Cursor accessories can expose buttons. Actionable descendants alone no longer
+  qualify a nonactivating window: require writable AXMain/AXFocused or modal
+  status. Actual native close/default/cancel elements remain sufficient for
+  Settings/About clients; null/placeholder values cannot qualify as controls.
+- Passive AX inspection: Browser and System Settings have writable AXMain and
+  real close elements; AXFocused is read-only. The 15-second small-window pass
+  did NOT capture the actual popup. Runtime popup ownership is not established.
+- REA Mach-O metadata retained. Deep search/decompilation unavailable: Hopper
+  executable absent; other providers unconfigured. No setup changes made.
+  Ordinary shell strings and the read-only AX probe are labeled separately.
+- just check PASS: 123 tests, formatting, warning-free debug/release builds.
+  just render-smoke, signed preflight, just install and just smoke PASS.
+  Hidden 9-phase focus, 8-repaint no-rewind, 64 paired moves, 16 main-blocked
+  hierarchy cases, culling and synthetic overview-state checks all pass.
+- Installed PID 79198 survives; 1 display, 1 tiled, 3 floating, no border-only
+  client visible in latest snapshot. Prior Browser Settings metadata retained.
+  Bounds reads 32/32, mean 36.0 microseconds/read (not visual drag latency).
+- No logout is needed for eligibility changes. No real app was clicked,
+  dragged, focused, restarted or had its corner preference changed by probes.
+  Native Settings mask remains native under Design B; separate preference
+  choice pending. Cursor filter and real focus/drag remain user QA.
+- Backup: ~/Library/Application Support/i3osx/deployment-backups/20261022-232121-qa15-cursor-accessories
+
+Previous motion/focus latency follow-up — 90f1913:
+- QA reported sluggish/jelly managed-title dragging, rapid native-chrome gaps,
+  and old active chrome lingering during rapid Cmd-Tab.
+- Managed geometry now samples the live pointer independently of main-thread
+  mouseDragged delivery, up to 240 Hz. One enhanced-UI suppression scope is
+  held on the AX writer thread for the gesture and restored on release/cancel.
+  Latest target is resampled after setup. Cancellation reaches retained/dequeued
+  gesture requests. In-progress AX writes cannot be interrupted.
+- After a geometry write, follow the confirmed server position on that thread;
+  do not queue a redundant main-thread geometry read for a handled active move.
+  Native movement retains serialized inline sampling plus a 4.167 ms active
+  fallback budget. Successful inline samples do not wake a duplicate sample.
+- Same-size focus/title repaints retain registration instead of suspending,
+  reconciling an old AppKit origin and re-registering a stale geometry snapshot.
+- Workspace deactivation clears pointer/release handoff and paints cached
+  inactive borders/tabs before discovery. Activation queries only current-app
+  focus for feedback. Full focus-driven discovery waits for 100 ms of quiet;
+  no deliberate delay is added to dimming. Background and stale app reads are
+  rejected. Main-thread/AppKit stalls can still delay event delivery.
+- just check: PASS (123 tests, formatting, warning-free debug/release builds).
+  New target-reversal/minimum-size and dequeued-release cancellation tests pass.
+- just render-smoke, signed preflight, just install, just smoke: PASS.
+  Nine hidden RGB/title-state phases include deactivation during pointer handoff
+  and stale paint; eight stale-origin repaints retain registration and position.
+  Existing 64 paired moves, 16 main-blocked hierarchy cases, inactive culling,
+  overview hide/pause/restore and below-system-UI probes pass.
+- Installed PID 77068 survives; 1 display, 1 tiled, 4 floating, 1 border-only
+  client. Bounds reads 32/32, mean 48.5 microseconds/read (not visual latency).
+- No real app was focused, dragged, resized or restarted by automation. No
+  Mission Control/Cmd-Tab sequence was automated. Gesture AX suppression was
+  source-reviewed; smoke does not toggle a user app's AX state. Real rapid
+  dragging, AX responsiveness/restoration, switching and load remain user QA.
+- Design B, owner-relative levels, status 502, top tabs 4 / guards 5, indicator
+  filtering and native client corner behavior are unchanged.
+- Backup: ~/Library/Application Support/i3osx/deployment-backups/20261022-231446-qa14-motion-focus-latency
+
+Previous drag priority / shared tab focus follow-up — 1609277:
 - User QA reopened native drag stacking and found Browser Settings active while
   the browser stayed active. The tiled tab renderer used remembered selection,
   while floating chrome used actual native/pointer focus. Both now share one

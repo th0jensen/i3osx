@@ -1,0 +1,94 @@
+{
+  "date": "2026-10-22",
+  "runtime": "b88f726cc1689b0d265d17ad64721edee04b8d36",
+  "priority": "P1: residual gap during rapid native-chrome dragging",
+  "probe": {
+    "source": "motion-latency-probe.m",
+    "output": "motion-latency-probe.txt",
+    "binary_sha256": "903277b9930a0b32b5dbe18b16ac785ea27c9bceb3d94351faad6b12234da062",
+    "scope": "Ordinary local compiled probe, not REA runtime Evidence. Two owned clear input-transparent nonactivating panels; 128 paired moves per commit flag; no user app geometry, focus or input changes. API metadata/read latency, not visible frame timing."
+  },
+  "observations": {
+    "flag_0": {
+      "direct_on_return": 128,
+      "public_on_return": 128,
+      "commit_us": {
+        "p50": 11.7,
+        "p95": 19.0,
+        "max": 29.4
+      },
+      "direct_bounds_us": {
+        "p50": 0.5,
+        "p95": 0.7,
+        "max": 1.6
+      },
+      "public_bounds_us": {
+        "p50": 194.4,
+        "p95": 353.2,
+        "max": 17542.8
+      },
+      "direct_level_us": {
+        "p50": 1.1,
+        "p95": 1.5,
+        "max": 12.4
+      }
+    },
+    "flag_1": {
+      "direct_on_return": 128,
+      "public_on_return": 128,
+      "commit_us": {
+        "p50": 51.7,
+        "p95": 65.2,
+        "max": 816.2
+      },
+      "direct_bounds_us": {
+        "p50": 0.5,
+        "p95": 0.6,
+        "max": 0.8
+      },
+      "public_bounds_us": {
+        "p50": 134.9,
+        "p95": 164.3,
+        "max": 3462.7
+      },
+      "direct_level_us": {
+        "p50": 0.8,
+        "p95": 1.0,
+        "max": 1.9
+      }
+    }
+  },
+  "implementation": {
+    "read_path": "Use SLSGetWindowBounds + SLSGetWindowLevel for motion; only fall back to CGWindowListCopyWindowInfo if optional direct reads fail. Existing sublevel and paired own-surface ordering remain.",
+    "native_follow": "1 ms active-input fallback budget instead of 4.167 ms; inline callbacks remain immediate and serialized with worker.",
+    "writes": "Managed AX pointer targets remain independently capped at 4.167 ms; no increase to app AX write frequency. Stationary order repairs limited to ~8 ms; movements, strata changes and order notifications still repair in the paired transaction.",
+    "culling": "Inactive owners unsampled; overview paused; idle order checks 100 ms. Active registry lookup no longer allocates a vector per sample.",
+    "commit": "Keep existing flag 0 hot-path commits. Faster measured in this probe, with immediate matching own-window bounds for both flags."
+  },
+  "primary_abi_reference": "https://github.com/asmvik/yabai/blob/master/src/misc/extern.h",
+  "acceptance": "New direct-read revision deployed for user native-drag QA. No claim that the gap is visually eliminated or meets a p95 presentation target. User confirmed square corners on the previous corner-only revision; keep native controls and corner opt-in unchanged.",
+  "limits": [
+    "A 17.5 ms public-read outlier was observed in this owned-window probe, not traced in a real native drag. It may include cold path/load effects.",
+    "Foreign-owner read cost and real visual timing can differ from own-panel read costs. Installed smoke separately measures direct/public metadata reads on an existing owner without moving it.",
+    "A 1 ms budget is neither a scheduling guarantee under load nor atomic owner/companion presentation.",
+    "No foreign movement-group attachment, prediction, higher window levels or owner geometry writes are added."
+  ],
+  "motion_runtime": "69b8f938dea74fbf047d753e0dedc690a5c5fe50",
+  "installed_pid": 82231,
+  "backup": "~/Library/Application Support/i3osx/deployment-backups/20261022-233156-qa17-priority-native-gap",
+  "installed_owner_read_us": {
+    "direct": {
+      "n": 32,
+      "p50": 87.3,
+      "p95": 101.8,
+      "max": 140.2
+    },
+    "public": {
+      "n": 32,
+      "p50": 462.2,
+      "p95": 505.7,
+      "max": 751.1
+    }
+  },
+  "validation": "just check: 124 tests, formatting, warning-free debug/release builds; render-smoke, signed preflight, install and installed smoke passed. Probe position/level assertions explicitly use public snapshots, independently of the direct production path."
+}

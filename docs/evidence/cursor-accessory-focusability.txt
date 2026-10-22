@@ -1,0 +1,20 @@
+read-only indicator inspection; AX trusted=1
+CG pid=621 bundle=(null) owner=Window Server id=2 level=2147483630 size=28x40 policy=0
+CG pid=56236 bundle=com.mitchellh.ghostty owner=Ghostty id=1605 level=0 size=773x525 policy=0
+ AX role=AXWindow sub=AXStandardWindow identifier=TerminalWindowRestoration focused=0 main=1 modal=0 close=1 default=0 cancel=0
+  AXFocused-settable=0
+  AXMain-settable=1
+  AXPosition-settable=1
+  AXSize-settable=1
+CG pid=71928 bundle=dev.athas.browser owner=Browser id=2474 level=0 size=1680x1002 policy=0
+ AX role=AXWindow sub=AXStandardWindow identifier=browser-AppWindow-1 focused=0 main=1 modal=0 close=1 default=0 cancel=0
+  AXFocused-settable=0
+  AXMain-settable=1
+  AXPosition-settable=1
+  AXSize-settable=1
+CG pid=56688 bundle=com.apple.systempreferences owner=System Settings id=1632 level=0 size=740x679 policy=0
+ AX role=AXWindow sub=AXStandardWindow identifier=Main focused=0 main=1 modal=0 close=1 default=0 cancel=0
+  AXFocused-settable=0
+  AXMain-settable=1
+  AXPosition-settable=1
+  AXSize-settable=1
