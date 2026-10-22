@@ -1,0 +1,32 @@
+[
+  {
+    "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/AppKit.framework/Headers/NSToolbar.h",
+    "line": 80,
+    "end_line": 86,
+    "excerpt": " This property may be modified by the user in toolbars with `allowsUserCustomization` enabled.\n This property is key value observable on macOS 14.0 and higher.\n */\n@property (getter=isVisible) BOOL visible;\n\n/**\n Customizable toolbars (those with delegates) can show a palette which allows users to populate the toolbar with individual items or to reset the toolbar to some default set of items."
+  },
+  {
+    "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/AppKit.framework/Headers/NSToolbar.h",
+    "line": 175,
+    "end_line": 184,
+    "excerpt": " Setting this to NO means changes in configuration are not written automatically, however you can use the `configurationDictionary` method to do it yourself.\n Default is NO.\n */\n@property BOOL autosavesConfiguration;\n\n\n# pragma mark - Item Validation\n\n/**\n Typically you should not invoke this method."
+  },
+  {
+    "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/AppKit.framework/Headers/NSWindow.h",
+    "line": 234,
+    "end_line": 250,
+    "excerpt": "/*!\n * @typedef NSWindowToolbarStyle\n *\n * @const NSWindowToolbarStyleAutomatic The default value. The style will be determined by the window's given configuration.\n * @const NSWindowToolbarStyleExpanded The toolbar will appear below the window title.\n * @const NSWindowToolbarStylePreference For Settings windows only. The toolbar will appear below the window title and the items in the toolbar will attempt to have equal widths when possible.\n * @const NSWindowToolbarStyleUnified The window title will appear inline with the toolbar when visible.\n * @const NSWindowToolbarStyleUnifiedCompact Same as \\c NSWindowToolbarStyleUnified, but with reduced margins in the toolbar allowing more focus to be on the contents of the window.\n */\ntypedef NS_ENUM(NSInteger, NSWindowToolbarStyle) {\n    NSWindowToolbarStyleAutomatic,\n    NSWindowToolbarStyleExpanded,\n    NSWindowToolbarStylePreference,\n    NSWindowToolbarStyleUnified,\n    NSWindowToolbarStyleUnifiedCompact\n} API_AVAILABLE(macos(11.0));\n"
+  },
+  {
+    "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/AppKit.framework/Headers/NSApplication.h",
+    "line": 167,
+    "end_line": 175,
+    "excerpt": "    \n    /// Fullscreen window toolbar is detached from window and hides/shows on rollover.\n    /// May be used only when both @c NSApplicationPresentationFullScreen is also set.\n    NSApplicationPresentationAutoHideToolbar API_AVAILABLE(macos(10.7)) = (1 << 11),\n    \n    /// \"Shake mouse pointer to locate\" is disabled for this application.\n    NSApplicationPresentationDisableCursorLocationAssistance API_AVAILABLE(macos(10.11.2)) = (1 << 12),\n\n    /// Disable screen corner interactions when the application is frontmost."
+  },
+  {
+    "path": "/Applications/Xcode.app/Contents/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk/System/Library/Frameworks/SwiftUI.framework/Modules/SwiftUI.swiftmodule/arm64e-apple-macos.swiftinterface",
+    "line": 14261,
+    "end_line": 14290,
+    "excerpt": "  \n}\n@available(anyAppleOS 27.0, *)\npublic struct ToolbarMinimizationBehavior : Swift.Hashable, Swift.Sendable {\n  public static var automatic: SwiftUI.ToolbarMinimizationBehavior {\n    get\n  }\n  @available(macOS, unavailable)\n  @available(tvOS, unavailable)\n  @available(watchOS, unavailable)\n  @available(visionOS, unavailable)\n  public static let onScrollDown: SwiftUI.ToolbarMinimizationBehavior\n  @available(macOS, unavailable)\n  @available(tvOS, unavailable)\n  @available(watchOS, unavailable)\n  @available(visionOS, unavailable)\n  public static let onScrollUp: SwiftUI.ToolbarMinimizationBehavior\n  @available(macOS, unavailable)\n  @available(tvOS, unavailable)\n  @available(watchOS, unavailable)\n  @available(visionOS, unavailable)\n  public static let never: SwiftUI.ToolbarMinimizationBehavior\n  public static func == (a: SwiftUI.ToolbarMinimizationBehavior, b: SwiftUI.ToolbarMinimizationBehavior) -> Swift.Bool\n  public func hash(into hasher: inout Swift.Hasher)\n  public var hashValue: Swift.Int {\n    get\n  }\n}\n@available(anyAppleOS 27.0, *)\npublic struct ToolbarMinimizationSafeAreaAdjustment : Swift.Hashable, Swift.Sendable {"
+  }
+]

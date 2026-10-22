@@ -1,0 +1,41 @@
+[
+  {
+    "path": "/System/Library/CoreServices/Finder.app/Contents/Resources/Finder.sdef",
+    "sha256": "b5f7a14ae310826af7e26de5a433fe1a11627a0bfb409cdcdc6fbe32e144339a",
+    "selected_properties": [
+      {
+        "name": "titled",
+        "code": "ptit",
+        "access": "r",
+        "type": "boolean"
+      },
+      {
+        "name": "collapsed",
+        "code": "wshd",
+        "access": "unspecified",
+        "type": "boolean"
+      },
+      {
+        "name": "toolbar visible",
+        "code": "tbvi",
+        "access": "unspecified",
+        "type": "boolean"
+      }
+    ]
+  },
+  {
+    "path": "/System/Applications/System Settings.app/Contents/Resources/SettingsAppleScript.sdef",
+    "sha256": "f46d728c28c404015fdf30c586cbd72e104e73d2931108c66fd7757465e63e3a",
+    "selected_properties": []
+  },
+  {
+    "path": "/Applications/Safari.app/Contents/Resources/Safari.sdef",
+    "sha256": "a0a05c6e4a37f30e78545c3e715d57facd6217864b252bcd07fbfd579a62b049",
+    "selected_properties": []
+  },
+  {
+    "path": "/System/Library/ScriptingDefinitions/CocoaStandard.sdef",
+    "sha256": "11935d4a6ebabc75a45e79d7d3830c47701474b0f34d92937fa32c6eb6a22fcd",
+    "selected_properties": []
+  }
+]

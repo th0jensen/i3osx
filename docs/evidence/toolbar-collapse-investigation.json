@@ -1,0 +1,199 @@
+{
+  "date": "2026-10-23",
+  "captured_at_utc": "2026-10-22T22:42:00.070963+00:00",
+  "host": "macOS27.2(26B118), arm64e",
+  "reviewed_head": "9fa8a3d5de0f2e33f88f385a5ddf5eb764c466b4",
+  "deployed_runtime": "6944e10",
+  "branch": "feature/i3-window-decorations",
+  "scope": "Broad but bounded investigation of app commands, sdefs/resources, read-only AX/menu/preferences, current SDK/public APIs, controlled owned AppKit layout/autosave, private WindowServer/injection and extension sources.",
+  "constraints": "No user-app launch/focus/input/geometry/preference writes or real overview/switcher automation. No injection, install or security change. Own unique probe preference domain was written then removed and verified empty. i3osx runtime unchanged.",
+  "questions": [
+    {
+      "id": "Q1",
+      "question": "Can AppKit actually suppress toolbar rendering and shrink without explicit compensation?",
+      "status": "answered in owned probes",
+      "evidence": [
+        "toolbar-layout-probe.m",
+        "toolbar-layout-probe.json"
+      ],
+      "finding": "Yes: ordinary expanded563->512 and preference568->512, content480 unchanged; title-hidden/fullsize variants keep frame and expand usable layout. Residual title/controls remain. Model geometry only."
+    },
+    {
+      "id": "Q2",
+      "question": "Can app-owned toolbar preferences give a real creation-time path?",
+      "status": "answered in owned probe; partial per app",
+      "evidence": [
+        "toolbar-autosave-probe.m",
+        "toolbar-autosave-probe.json",
+        "toolbar-preferences-probe.json"
+      ],
+      "finding": "Generated NSToolbar Configuration <identifier>/TB Is Shown=false consumed by fresh autosaving toolbars; ignored with autosaving off, not live-observed after creation, overridable by owner. Finder already has this saved configuration; Safari/Settings had none in inspected domains."
+    },
+    {
+      "id": "Q3",
+      "question": "Which native external app commands are available?",
+      "status": "partial; real app geometry QA open",
+      "evidence": [
+        "toolbar-scripting-metadata.json",
+        "toolbar-menu-probe.json"
+      ],
+      "finding": "Finder writable file-viewer toolbar visible and real menu item. No Finder file-viewer was open; menu disabled in desktop context. Safari not running; official compact/fullscreen/web-app commands researched statically. SystemSettings toolbar read-only, AXShowMenu only; context menu not invoked."
+    },
+    {
+      "id": "Q4",
+      "question": "Can a new SwiftUI scroll-collapse or compact API solve arbitrary Mac windows?",
+      "status": "answered within SDK scope",
+      "evidence": [
+        "toolbar-sdk-excerpts.json"
+      ],
+      "finding": "unifiedCompact reduces owner toolbar margins. Actual scroll minimization onScrollDown/onScrollUp/never unavailable on macOS in current interface. APIs require owner cooperation."
+    },
+    {
+      "id": "Q5",
+      "question": "Do private WindowServer transforms/tags, supported extensions or RetroMac provide real collapse?",
+      "status": "bounded source review; no generic native route found",
+      "evidence": [
+        "../native-toolbar-collapse-investigation.html#other-paths"
+      ],
+      "finding": "Whole-surface clipping/alpha/order is not owner toolbar layout. Extensions manage their own items. RetroMac external bars/traffic-light patches preserve native toolbars; windowshade parks real window offscreen."
+    },
+    {
+      "id": "Q6",
+      "question": "Could code inside the target app do it?",
+      "status": "historically demonstrated; current protected-app compatibility unresolved",
+      "evidence": [
+        "toolbar-system-settings-rea.json",
+        "../native-toolbar-collapse-investigation.html#other-paths"
+      ],
+      "finding": "SIMBL title-bit/toolbar hooks demonstrate real suppression. MacForge contains ARM paths but not current host compatibility proof; platform restrictions separate from hardened-runtime flag. No injection/attach/security modification attempted."
+    },
+    {
+      "id": "Q7",
+      "question": "Does it feel native across real apps, focus, drags, menus and Spaces?",
+      "status": "unresolved manual QA",
+      "evidence": [
+        "toolbar-layout-probe.json",
+        "toolbar-menu-probe.json"
+      ],
+      "finding": "Owned probes establish model layout, not visible animation or target-app behavior. A viable adapter should use app-owned layout/input and reread actual geometry; no overlay/mask fallback."
+    }
+  ],
+  "sources": [
+    {
+      "id": "A1",
+      "url": "https://support.apple.com/en-ie/guide/mac-help/mchlp3011/27/mac/27",
+      "supports": "Finder native hide/show; sidebar also hides and status bar moves up."
+    },
+    {
+      "id": "A2",
+      "url": "https://support.apple.com/en-ie/guide/safari/ibrw1012/27.0/mac/27",
+      "supports": "Safari Compact tabs and full-screen toolbar option."
+    },
+    {
+      "id": "A3",
+      "url": "https://support.apple.com/en-lamr/guide/safari/ibrw3ceda9e7/mac",
+      "supports": "Safari web apps support Option-Command-T toolbar toggle."
+    },
+    {
+      "id": "A4",
+      "url": "https://developer.apple.com/documentation/appkit/nstoolbar/isvisible",
+      "supports": "Owner NSToolbar visibility property."
+    },
+    {
+      "id": "A5",
+      "url": "https://developer.apple.com/documentation/appkit/nstoolbar/autosavesconfiguration",
+      "supports": "Autosaved toolbar configurations use identifiers; shared identifiers share settings."
+    },
+    {
+      "id": "A6",
+      "url": "https://developer.apple.com/documentation/swiftui/toolbarplacement/windowtoolbar",
+      "supports": "Owner SwiftUI entire window-toolbar hiding includes title and traffic lights."
+    },
+    {
+      "id": "A7",
+      "url": "https://developer.apple.com/documentation/appkit/nswindow/toolbarstyle-swift.enum/unifiedcompact",
+      "supports": "Owner compact toolbar uses reduced margins."
+    },
+    {
+      "id": "A8",
+      "url": "https://developer.apple.com/documentation/swiftui/toolbarminimizationbehavior",
+      "supports": "Scroll minimization described for iOS; SDK confirms macOS-unavailable values."
+    },
+    {
+      "id": "A9",
+      "url": "https://developer.apple.com/documentation/appkit/nstoolbar/sizemode-swift.enum",
+      "supports": "Legacy toolbar size mode deprecated; not a reliable new universal mechanism."
+    },
+    {
+      "id": "A10",
+      "url": "https://developer.apple.com/library/archive/documentation/General/Conceptual/ExtensibilityPG/Finder.html",
+      "supports": "Finder Sync adds scoped UI, not a general host view rewrite."
+    },
+    {
+      "id": "A11",
+      "url": "https://developer.apple.com/documentation/safariservices/adjusting-settings-for-a-toolbar-item",
+      "supports": "Safari extensions manage their own toolbar item."
+    },
+    {
+      "id": "A12",
+      "url": "https://developer.apple.com/library/archive/documentation/Security/Conceptual/System_Integrity_Protection_Guide/RuntimeProtections/RuntimeProtections.html",
+      "supports": "Protected-process task/attach/DYLD restrictions; no host security changes attempted."
+    },
+    {
+      "id": "P1",
+      "url": "https://github.com/cHoco/noTitleBar-Terminal/blob/4a451acd902a0554720cb362f3eeee32710e2ccb/noTitleBar-Terminal.m#L35-L149",
+      "supports": "Historical actual owner style/title removal with compatibility hooks; current host untested."
+    },
+    {
+      "id": "P2",
+      "url": "https://github.com/hetima/SafariStand/blob/a75a5a3ecae6bae5a50dfe7d9cedd7251ac6e1d5/SafariStand/modules/STSToolbarModule.m#L33-L60",
+      "supports": "Historical Safari owner toolbar hooks; Safari8/OSX10.10-era, not27.2 compatibility proof."
+    },
+    {
+      "id": "P3",
+      "url": "https://github.com/MacEnhance/MacForge/blob/518f071b04367b42552492c93e9ceaa0251906ee/MacForge/MacForgeInjection/UniversalInj.c#L253-L268",
+      "supports": "Injection machinery with ARM branches; old source, no current Finder/Settings solution validated."
+    },
+    {
+      "id": "P4",
+      "url": "https://github.com/NUIKit/CGSInternal/blob/c4f6f559d624dc1cfc2bf24c8c19dbf653317fcf/CGSWindow.h#L265-L310",
+      "supports": "Private whole-window operation inventory; no owner view suppression established by it."
+    },
+    {
+      "id": "P5",
+      "url": "https://github.com/koekeishiya/yabai/blob/dd845723416f5fe92af49fad5ebab00369e07edd/src/osax/payload.m#L40-L63",
+      "supports": "Dock whole-window operations, not demonstrated NSToolbar suppression."
+    },
+    {
+      "id": "P6",
+      "url": "https://github.com/klotzbrocken/RetroMac/blob/182f3ffed69133638cf0f4654c52a70aba8353e6/Sources/Desktop/TitleBarOverlayController.swift#L23-L29",
+      "supports": "External title/toolbar preservation and traffic-light patching; screenshot is not generic suppression proof."
+    },
+    {
+      "id": "P7",
+      "url": "https://github.com/klotzbrocken/RetroMac/blob/182f3ffed69133638cf0f4654c52a70aba8353e6/Sources/Desktop/TitleBarOverlayController.swift#L1162-L1220",
+      "supports": "Windowshade parks native owner offscreen rather than toolbar minimization."
+    }
+  ],
+  "evidence_sha256": {
+    "toolbar-menu-probe.json": "566b48d395850cc23aa4247983b5504525f435155ab40ac935b473dcd1a427b2",
+    "toolbar-system-settings-rea.json": "eb529152d333fd5cc6f45b96184668fe99d24d36aeefef5e694fe27767886de2",
+    "toolbar-sdk-excerpts.json": "17fb9febf124aaf91d3bef89505e6d96c67a3c42998b656ee84bcb4897ac5f70",
+    "toolbar-preferences-probe.m": "4d6f098e10c1518fdb445b4595ba79181e84b4058e21b71900ae3e82b27dd154",
+    "toolbar-scripting-metadata.json": "7ceae5678f7b1ac43fe3b98ef52b7a5a6b01df4c53fa36d49cdf67abb874ee5b",
+    "toolbar-layout-probe.json": "fff2a69c088e0f8a4c9ea84e94dbea4bd72d255118d71156c4af2b17cb676424",
+    "toolbar-layout-probe.m": "c5a7554c607fdfb9784c44f7c7dcd1a59721d6cb2eb33bfd28efa132469f2547",
+    "toolbar-autosave-probe.json": "d9046f4267e00357221b803a8c3057a69874d52909588c585bef51894e4b45c2",
+    "toolbar-autosave-probe.m": "dc8b0a0fcaf17faf2242cf7f186d16db3b015f768acac49e9ffd0a5829df51cd",
+    "toolbar-preferences-probe.json": "09428eca9a3d75c4f8f7981c85526c03c3146f5e5956b330235d71e49d834495",
+    "toolbar-menu-probe.m": "9cb4d68b2ac990c641c9abd2bf81ed44b8f972c2e722b6504cd6156734f1565f"
+  },
+  "recommendation": "Native capability adapters: Finder live hide via stable windowID; verified autosave preferences only as a separately declared creation-time capability; Safari compact/fullscreen/web-app choices are different workflows. Unsupported SystemSettings remains unchanged with explicit capability report. No visual cover/clip or content compensation fallback.",
+  "not_proved": [
+    "Actual Finder frame shrink/content behavior on this host",
+    "Current ordinary Safari whole-toolbar-off control",
+    "SystemSettings real collapse, context-menu contents or private selector control flow",
+    "Native-feeling animation and lifecycle across target apps",
+    "Crash restoration for a future adapter"
+  ]
+}

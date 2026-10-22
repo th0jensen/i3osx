@@ -1,0 +1,114 @@
+{
+  "scope" : "Read-only CFPreferencesCopyMultiple of explicit app\/global domains, current-user any\/current host. Retains toolbar\/titlebar-related key names, types, dictionary field names and numeric visibility fields only. No values written, app launch, Apple Events or UI actions.",
+  "domains" : [
+    {
+      "toolbarRelatedKeys" : [
+        {
+          "key" : "FXSyncExtensionToolbarItemsPendingAdd",
+          "type" : "__NSCFArray"
+        },
+        {
+          "key" : "FXSyncExtensionToolbarItemsPendingRemove",
+          "type" : "__NSCFArray"
+        },
+        {
+          "key" : "FXToolbarUpgradedToTenEight",
+          "type" : "__NSCFNumber",
+          "value" : 1
+        },
+        {
+          "key" : "FXToolbarUpgradedToTenNine",
+          "type" : "__NSCFNumber",
+          "value" : 2
+        },
+        {
+          "key" : "FXToolbarUpgradedToTenSeven",
+          "type" : "__NSCFNumber",
+          "value" : 1
+        },
+        {
+          "key" : "NSToolbar Configuration Browser",
+          "type" : "__NSDictionaryI",
+          "fields" : [
+            {
+              "name" : "TB Is Shown",
+              "type" : "__NSCFBoolean",
+              "value" : true
+            },
+            {
+              "name" : "TB Icon Size Mode",
+              "type" : "__NSCFNumber"
+            },
+            {
+              "name" : "TB Size Mode",
+              "type" : "__NSCFNumber"
+            },
+            {
+              "name" : "TB Item Identifiers",
+              "type" : "__NSCFArray"
+            },
+            {
+              "name" : "TB Default Item Identifiers",
+              "type" : "__NSCFArray"
+            },
+            {
+              "name" : "TB Display Mode",
+              "type" : "__NSCFNumber"
+            }
+          ]
+        }
+      ],
+      "host" : "any",
+      "domain" : "com.apple.finder"
+    },
+    {
+      "toolbarRelatedKeys" : [
+
+      ],
+      "host" : "current",
+      "domain" : "com.apple.finder"
+    },
+    {
+      "toolbarRelatedKeys" : [
+
+      ],
+      "host" : "any",
+      "domain" : "com.apple.Safari"
+    },
+    {
+      "toolbarRelatedKeys" : [
+
+      ],
+      "host" : "current",
+      "domain" : "com.apple.Safari"
+    },
+    {
+      "toolbarRelatedKeys" : [
+
+      ],
+      "host" : "any",
+      "domain" : "com.apple.systempreferences"
+    },
+    {
+      "toolbarRelatedKeys" : [
+
+      ],
+      "host" : "current",
+      "domain" : "com.apple.systempreferences"
+    },
+    {
+      "toolbarRelatedKeys" : [
+
+      ],
+      "host" : "any",
+      "domain" : "NSGlobalDomain"
+    },
+    {
+      "toolbarRelatedKeys" : [
+
+      ],
+      "host" : "current",
+      "domain" : "NSGlobalDomain"
+    }
+  ]
+}

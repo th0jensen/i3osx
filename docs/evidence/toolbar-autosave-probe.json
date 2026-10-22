@@ -1,0 +1,165 @@
+{
+  "os" : "Version 27.2 (Build 26B118)",
+  "freshRegistrationCases" : [
+    {
+      "samples" : [
+        {
+          "frameHeight" : 563,
+          "frameX" : -20000,
+          "visible" : true,
+          "windowVisible" : false,
+          "configuration" : {
+            "TB Is Shown" : true,
+            "TB Icon Size Mode" : 1,
+            "TB Size Mode" : 1,
+            "TB Display Mode" : 1
+          },
+          "key" : false,
+          "step" : "fresh-from-registration",
+          "contentHeight" : 480
+        },
+        {
+          "frameHeight" : 563,
+          "frameX" : -20000,
+          "visible" : true,
+          "windowVisible" : false,
+          "configuration" : {
+            "TB Is Shown" : true,
+            "TB Icon Size Mode" : 1,
+            "TB Size Mode" : 1,
+            "TB Display Mode" : 1
+          },
+          "key" : false,
+          "step" : "app-forces-visible-true",
+          "contentHeight" : 480
+        }
+      ],
+      "autosavesConfiguration" : false
+    },
+    {
+      "samples" : [
+        {
+          "frameHeight" : 512,
+          "frameX" : -20000,
+          "visible" : false,
+          "windowVisible" : false,
+          "configuration" : {
+            "TB Is Shown" : false,
+            "TB Icon Size Mode" : 1,
+            "TB Size Mode" : 1,
+            "TB Display Mode" : 1
+          },
+          "key" : false,
+          "step" : "fresh-from-registration",
+          "contentHeight" : 480
+        },
+        {
+          "frameHeight" : 512,
+          "frameX" : -20000,
+          "visible" : false,
+          "windowVisible" : false,
+          "configuration" : {
+            "TB Is Shown" : false,
+            "TB Icon Size Mode" : 1,
+            "TB Size Mode" : 1,
+            "TB Display Mode" : 1
+          },
+          "key" : false,
+          "step" : "registration-changed-to-shown-while-live",
+          "contentHeight" : 480
+        },
+        {
+          "frameHeight" : 512,
+          "frameX" : -20000,
+          "visible" : true,
+          "windowVisible" : false,
+          "configuration" : {
+            "TB Is Shown" : true,
+            "TB Icon Size Mode" : 1,
+            "TB Size Mode" : 1,
+            "TB Display Mode" : 1
+          },
+          "key" : false,
+          "step" : "app-forces-visible-true",
+          "contentHeight" : 429
+        }
+      ],
+      "autosavesConfiguration" : true
+    }
+  ],
+  "ownBundleDomain" : "org.i3osx.toolbar-autosave-probe.bd35993c-0047-4566-b70f-12fe41eadf86",
+  "samples" : [
+    {
+      "frameHeight" : 563,
+      "frameX" : -20000,
+      "visible" : true,
+      "windowVisible" : false,
+      "configuration" : {
+        "TB Is Shown" : true,
+        "TB Icon Size Mode" : 1,
+        "TB Size Mode" : 1,
+        "TB Display Mode" : 1
+      },
+      "key" : false,
+      "step" : "initial-no-autosave-visible",
+      "contentHeight" : 480
+    },
+    {
+      "frameHeight" : 512,
+      "frameX" : -20000,
+      "visible" : false,
+      "windowVisible" : false,
+      "configuration" : {
+        "TB Is Shown" : false,
+        "TB Icon Size Mode" : 1,
+        "TB Size Mode" : 1,
+        "TB Display Mode" : 1
+      },
+      "key" : false,
+      "step" : "explicit-hidden-no-autosave",
+      "contentHeight" : 480
+    },
+    {
+      "frameHeight" : 512,
+      "frameX" : -20000,
+      "visible" : false,
+      "windowVisible" : false,
+      "configuration" : {
+        "TB Is Shown" : false,
+        "TB Icon Size Mode" : 1,
+        "TB Size Mode" : 1,
+        "TB Display Mode" : 1
+      },
+      "key" : false,
+      "step" : "setConfigurationFromDictionary-hidden",
+      "contentHeight" : 480
+    },
+    {
+      "frameHeight" : 512,
+      "frameX" : -20000,
+      "visible" : false,
+      "windowVisible" : false,
+      "configuration" : {
+        "TB Is Shown" : false,
+        "TB Icon Size Mode" : 1,
+        "TB Size Mode" : 1,
+        "TB Display Mode" : 1
+      },
+      "key" : false,
+      "step" : "autosave-hidden",
+      "contentHeight" : 480
+    }
+  ],
+  "cleanupPersistentDomain" : {
+
+  },
+  "generatedPersistentDomain" : {
+    "NSToolbar Configuration toolbar-EC896CC4-80AD-4E4A-8B10-7D92A50317A7" : {
+      "TB Is Shown" : false,
+      "TB Icon Size Mode" : 1,
+      "TB Size Mode" : 1,
+      "TB Display Mode" : 1
+    }
+  },
+  "generatedToolbarKey" : "NSToolbar Configuration toolbar-EC896CC4-80AD-4E4A-8B10-7D92A50317A7"
+}

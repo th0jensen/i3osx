@@ -1,0 +1,539 @@
+{
+  "scope" : "Read-only AX metadata; no AX actions or attribute writes, Apple Events, preferences, app launches, input, focus or geometry changes. Up to3 AXWindows\/app, 512 BFS nodes\/window or3s, selected menus256 nodes or3s; no user text\/title\/content values retained.",
+  "trusted" : 1,
+  "apps" : [
+    {
+      "bundle" : "com.apple.finder",
+      "visibleNativeWindowIDs" : [
+
+      ],
+      "menus" : [
+        {
+          "path" : "View\/\/Hide Tab Bar",
+          "title" : "Hide Tab Bar",
+          "enabled" : false,
+          "mark" : "",
+          "capability" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+              "AXCancel",
+              "AXPress",
+              "AXPick"
+            ],
+            "actionsError" : 0
+          }
+        },
+        {
+          "path" : "View\/\/Hide Sidebar",
+          "title" : "Hide Sidebar",
+          "enabled" : false,
+          "mark" : "",
+          "capability" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+              "AXCancel",
+              "AXPress",
+              "AXPick"
+            ],
+            "actionsError" : 0
+          }
+        },
+        {
+          "path" : "View\/\/Hide Toolbar",
+          "title" : "Hide Toolbar",
+          "enabled" : false,
+          "mark" : "",
+          "capability" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+              "AXCancel",
+              "AXPress",
+              "AXPick"
+            ],
+            "actionsError" : 0
+          }
+        },
+        {
+          "path" : "View\/\/Customize Toolbar…",
+          "title" : "Customize Toolbar…",
+          "enabled" : false,
+          "mark" : "",
+          "capability" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+              "AXCancel",
+              "AXPress",
+              "AXPick"
+            ],
+            "actionsError" : 0
+          }
+        },
+        {
+          "path" : "View\/\/Enter Full Screen",
+          "title" : "Enter Full Screen",
+          "enabled" : false,
+          "mark" : "",
+          "capability" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+              "AXCancel",
+              "AXPress",
+              "AXPick"
+            ],
+            "actionsError" : 0
+          }
+        },
+        {
+          "path" : "Window\/\/Full Screen Tile",
+          "title" : "Full Screen Tile",
+          "enabled" : false,
+          "mark" : "",
+          "capability" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+              "AXCancel",
+              "AXPress",
+              "AXPick"
+            ],
+            "actionsError" : 0
+          }
+        }
+      ],
+      "menuNodes" : 104,
+      "menuLimited" : false,
+      "windows" : [
+        {
+          "window" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+
+            ],
+            "actionsError" : 0
+          },
+          "roles" : {
+            "AXGroup" : 1,
+            "AXImage" : 8,
+            "AXButton" : 3,
+            "AXScrollArea" : 1
+          },
+          "role" : "AXScrollArea",
+          "limited" : 0,
+          "toolbarButtonPresent" : 0,
+          "toolbars" : [
+
+          ],
+          "omitted" : "web areas, outlines, tables, text areas; depth over8",
+          "examinedNodes" : 13
+        }
+      ],
+      "running" : true,
+      "pid" : 89304
+    },
+    {
+      "running" : false,
+      "bundle" : "com.apple.Safari"
+    },
+    {
+      "bundle" : "com.apple.systempreferences",
+      "visibleNativeWindowIDs" : [
+        1632
+      ],
+      "menus" : [
+        {
+          "path" : "View\/\/Enter Full Screen",
+          "title" : "Enter Full Screen",
+          "enabled" : false,
+          "mark" : "",
+          "capability" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+              "AXCancel",
+              "AXPress",
+              "AXPick"
+            ],
+            "actionsError" : 0
+          }
+        },
+        {
+          "path" : "Window\/\/Full Screen Tile",
+          "title" : "Full Screen Tile",
+          "enabled" : false,
+          "mark" : "",
+          "capability" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXHidden" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 0
+              }
+            },
+            "actions" : [
+              "AXCancel",
+              "AXPress",
+              "AXPick"
+            ],
+            "actionsError" : 0
+          }
+        }
+      ],
+      "menuNodes" : 52,
+      "menuLimited" : false,
+      "windows" : [
+        {
+          "window" : {
+            "attributes" : {
+              "AXToolbarButton" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXSize" : {
+                "error" : 0,
+                "writable" : 1
+              },
+              "AXHidden" : {
+                "error" : -25205,
+                "writable" : 0
+              },
+              "AXChildren" : {
+                "error" : 0,
+                "writable" : 0
+              },
+              "AXExpanded" : {
+                "error" : -25205,
+                "writable" : 0
+              },
+              "AXVisible" : {
+                "error" : -25205,
+                "writable" : 0
+              },
+              "AXPosition" : {
+                "error" : 0,
+                "writable" : 1
+              }
+            },
+            "actions" : [
+              "AXRaise"
+            ],
+            "actionsError" : 0
+          },
+          "roles" : {
+            "AXToolbar" : 1,
+            "AXSplitGroup" : 1,
+            "AXButton" : 34,
+            "AXTextField" : 1,
+            "AXSplitter" : 1,
+            "AXScrollArea" : 2,
+            "AXStaticText" : 3,
+            "AXGroup" : 12,
+            "AXValueIndicator" : 2,
+            "AXHeading" : 5,
+            "AXLink" : 1,
+            "AXScrollBar" : 2,
+            "AXWindow" : 1,
+            "AXOutline" : 1
+          },
+          "role" : "AXWindow",
+          "limited" : 0,
+          "toolbarButtonPresent" : 0,
+          "toolbars" : [
+            {
+              "attributes" : {
+                "AXToolbarButton" : {
+                  "error" : 0,
+                  "writable" : 0
+                },
+                "AXSize" : {
+                  "error" : 0,
+                  "writable" : 0
+                },
+                "AXHidden" : {
+                  "error" : 0,
+                  "writable" : 0
+                },
+                "AXChildren" : {
+                  "error" : 0,
+                  "writable" : 0
+                },
+                "AXExpanded" : {
+                  "error" : 0,
+                  "writable" : 0
+                },
+                "AXVisible" : {
+                  "error" : 0,
+                  "writable" : 0
+                },
+                "AXPosition" : {
+                  "error" : 0,
+                  "writable" : 0
+                }
+              },
+              "actions" : [
+                "AXShowMenu"
+              ],
+              "actionsError" : 0
+            }
+          ],
+          "omitted" : "web areas, outlines, tables, text areas; depth over8",
+          "examinedNodes" : 67
+        }
+      ],
+      "running" : true,
+      "pid" : 56688
+    }
+  ]
+}

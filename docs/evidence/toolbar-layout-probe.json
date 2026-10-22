@@ -1,0 +1,4693 @@
+{
+  "expandedFreshVariants" : [
+    {
+      "variant" : "plain",
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "before-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ]
+    },
+    {
+      "variant" : "transparent",
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "before-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ]
+    },
+    {
+      "variant" : "titleHidden",
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "before-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            531
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            531
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ]
+    },
+    {
+      "variant" : "buttonsHidden",
+      "samples" : [
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "before-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ]
+    },
+    {
+      "variant" : "all",
+      "samples" : [
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "before-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            531
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            531
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "after-hide-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ]
+    }
+  ],
+  "method" : "Only own never-ordered offscreen NSWindows; prohibited activation; no preference writes; toolbar icon+label; 640x480 initial content rect. Geometry is AppKit model layout, not visible animation timing. ProbeWindow overrides frame constraint only to preserve offscreen location.",
+  "os" : "Version 27.2 (Build 26B118)",
+  "cases" : [
+    {
+      "fullSizeContentView" : 0,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19934,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19934,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19934,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -19966,
+            640,
+            544
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19966,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 14,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            546
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            546
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            546
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "automatic"
+    },
+    {
+      "fullSizeContentView" : 1,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            414
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            414
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 32782,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            414
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            414
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "automatic"
+    },
+    {
+      "fullSizeContentView" : 0,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19949,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 14,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            563
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            531
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            531
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "expanded"
+    },
+    {
+      "fullSizeContentView" : 1,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            397
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            397
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 32782,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            397
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            60,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            397
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "expanded"
+    },
+    {
+      "fullSizeContentView" : 0,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            568
+          ],
+          "closeButtonFrame" : [
+            9,
+            65,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19944,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19944,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19944,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19944,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            568
+          ],
+          "closeButtonFrame" : [
+            9,
+            65,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19944,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19944,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19944,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19944,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19944,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19944,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 14,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            568
+          ],
+          "closeButtonFrame" : [
+            20,
+            37,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            568
+          ],
+          "closeButtonFrame" : [
+            20,
+            37,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            536
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            568
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            536
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            536
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "preference"
+    },
+    {
+      "fullSizeContentView" : 1,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            65,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            392
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            65,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            392
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 32782,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            20,
+            37,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            392
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            20,
+            37,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            392
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "preference"
+    },
+    {
+      "fullSizeContentView" : 0,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19934,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19934,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19934,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -19966,
+            640,
+            544
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19966,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19934,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 14,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            546
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            578
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            546
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            546
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "unified"
+    },
+    {
+      "fullSizeContentView" : 1,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            414
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            414
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 32782,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            414
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            19,
+            33,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            414
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "unified"
+    },
+    {
+      "fullSizeContentView" : 0,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            552
+          ],
+          "closeButtonFrame" : [
+            12,
+            13,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19960,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19960,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19960,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19960,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            552
+          ],
+          "closeButtonFrame" : [
+            12,
+            13,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19960,
+            640,
+            512
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19960,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -19992,
+            640,
+            544
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19992,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -19960,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -19960,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 14,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            552
+          ],
+          "closeButtonFrame" : [
+            12,
+            13,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            552
+          ],
+          "closeButtonFrame" : [
+            12,
+            13,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            512
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            512
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            520
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            552
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            520
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            520
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 15,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "unifiedCompact"
+    },
+    {
+      "fullSizeContentView" : 1,
+      "samples" : [
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            12,
+            13,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            440
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-after-runloop",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            12,
+            13,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            440
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "toolbar-restored-frame-fixed",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-nil",
+          "toolbarPresent" : 0,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "toolbar-hidden-explicit-content-size-preserved",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            0,
+            0,
+            0,
+            0
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "titled-style-removed",
+          "toolbarPresent" : 0,
+          "styleMask" : 32782,
+          "closeButtonPresent" : 0
+        },
+        {
+          "closeButtonHidden" : false,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            12,
+            13,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            440
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "title-hidden-transparent-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            12,
+            13,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            440
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : true,
+          "step" : "traffic-lights-hidden-toolbar-visible",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        },
+        {
+          "closeButtonHidden" : true,
+          "contentViewBounds" : [
+            0,
+            0,
+            640,
+            480
+          ],
+          "frame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "closeButtonFrame" : [
+            9,
+            9,
+            14,
+            14
+          ],
+          "contentRectForFrame" : [
+            -20000,
+            -20000,
+            640,
+            480
+          ],
+          "contentLayoutRect" : [
+            0,
+            0,
+            640,
+            448
+          ],
+          "windowVisible" : false,
+          "key" : false,
+          "toolbarVisible" : false,
+          "step" : "title-transparent-buttons-hidden-toolbar-hidden",
+          "toolbarPresent" : 1,
+          "styleMask" : 32783,
+          "closeButtonPresent" : 1
+        }
+      ],
+      "toolbarStyle" : "unifiedCompact"
+    }
+  ]
+}

@@ -1,0 +1,370 @@
+{
+  "toolbar_rea_open": {
+    "result": {
+      "path": "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+      "format": "mach-o-universal",
+      "kind": "executable",
+      "sha256": "fc41efef87af1f28d50ce5057334a58b893d9720142807cc8b9d67d43ae90a49",
+      "architecture": "arm64"
+    }
+  },
+  "toolbar_rea_macho": {
+    "evidence_id": "ev_7108b28d3c86e18653d3b74af1df84e5a3a2cdf2b21888be731c807b893568e5",
+    "subject": {
+      "name": "System Settings",
+      "digest": {
+        "sha256": "fc41efef87af1f28d50ce5057334a58b893d9720142807cc8b9d67d43ae90a49"
+      },
+      "local_path": "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+      "format": "mach-o-universal",
+      "architecture": "arm64"
+    },
+    "provider": {
+      "id": "rea-analysis-view",
+      "name": "REA analysis view projection",
+      "version": "1"
+    },
+    "analysis_profile": null,
+    "predicate_type": "rea.analysis-view",
+    "operation": "inspect_analysis_view",
+    "parameters": {
+      "parent_evidence_id": "ev_434f9b8e86ebb5f680a5d5fee94a5636c7c86c87a7989711ae82f7088e621935",
+      "view": {
+        "kind": "summary"
+      }
+    },
+    "raw_result": null,
+    "normalized_result": {
+      "kind": "summary",
+      "view": {
+        "kind": "summary"
+      },
+      "parent_evidence_id": "ev_434f9b8e86ebb5f680a5d5fee94a5636c7c86c87a7989711ae82f7088e621935",
+      "parent_operation": "inspect_macho",
+      "parent_digest": "434f9b8e86ebb5f680a5d5fee94a5636c7c86c87a7989711ae82f7088e621935",
+      "view_digest": "903b21e3aaf86444c875bf8fe1915e1afbb69a95489f63ebaae9f1bebe81ec67",
+      "artifact": {
+        "path": "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+        "sha256": "fc41efef87af1f28d50ce5057334a58b893d9720142807cc8b9d67d43ae90a49"
+      },
+      "coverage": {
+        "status": "complete-within-view",
+        "examined": 2487,
+        "total": 2487,
+        "next_offset": null,
+        "exhausted": true
+      },
+      "limitations": [
+        "Imports and exports combine dyld_info and nm; stripped or toolchain-hidden symbols may be absent.",
+        "Merged nm/dyld_info results may be incomplete for stripped binaries.",
+        "dyld_info textual imports may omit chained or toolchain-unsupported metadata.",
+        "vtool output is retained as provenance but only otool build metadata is normalized."
+      ],
+      "unknowns": [
+        "Native tools did not report exhaustive imports, exports; page exhaustion does not establish absence of unreturned rows."
+      ],
+      "summary": {
+        "format": "mach-o",
+        "selected_architecture": {
+          "name": "arm64e",
+          "container_file_offset": 16384
+        },
+        "endian": "little",
+        "word_size": 64,
+        "file_type": "2",
+        "flags": [
+          "0x00200085"
+        ],
+        "uuid": "8C17156F-AA68-3C7D-A7B5-410DFC0EB639",
+        "collections": {
+          "entrypoints": {
+            "returned": 1,
+            "total": 1,
+            "exhaustive": true
+          },
+          "architectures": {
+            "returned": 2,
+            "total": 2,
+            "exhaustive": true
+          },
+          "build_metadata": {
+            "returned": 1,
+            "total": 1,
+            "exhaustive": true
+          },
+          "load_commands": {
+            "returned": 102,
+            "total": 102,
+            "exhaustive": true
+          },
+          "dependencies": {
+            "returned": 85,
+            "total": 85,
+            "exhaustive": true
+          },
+          "imports": {
+            "returned": 2290,
+            "total": null,
+            "exhaustive": false
+          },
+          "exports": {
+            "returned": 1,
+            "total": null,
+            "exhaustive": false
+          },
+          "segments": {
+            "returned": 5,
+            "total": 5,
+            "exhaustive": true
+          }
+        },
+        "provenance_count": 7,
+        "limitation_count": 4
+      }
+    },
+    "confidence": "derived",
+    "authority": "shipped-artifact",
+    "environment": null,
+    "limitations": [
+      "Imports and exports combine dyld_info and nm; stripped or toolchain-hidden symbols may be absent.",
+      "Merged nm/dyld_info results may be incomplete for stripped binaries.",
+      "dyld_info textual imports may omit chained or toolchain-unsupported metadata.",
+      "vtool output is retained as provenance but only otool build metadata is normalized."
+    ],
+    "relationship_coverage": null,
+    "locations": [
+      {
+        "kind": "artifact-path",
+        "path": "/System/Applications/System Settings.app/Contents/MacOS/System Settings"
+      }
+    ],
+    "evidence_links": [
+      "ev_434f9b8e86ebb5f680a5d5fee94a5636c7c86c87a7989711ae82f7088e621935"
+    ]
+  },
+  "toolbar_rea_signature": {
+    "evidence_id": "ev_ed1800ea17be364ed6004055466d3331002f2132643b2c9ba6346b58f0cb4c75",
+    "subject": {
+      "name": "System Settings",
+      "digest": {
+        "sha256": "fc41efef87af1f28d50ce5057334a58b893d9720142807cc8b9d67d43ae90a49"
+      },
+      "local_path": "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+      "format": "mach-o-universal",
+      "architecture": "arm64"
+    },
+    "provider": {
+      "id": "native-macos",
+      "name": "macOS native inspection utilities",
+      "version": null
+    },
+    "analysis_profile": null,
+    "predicate_type": "rea.analysis",
+    "operation": "inspect_signature",
+    "parameters": {},
+    "raw_result": null,
+    "normalized_result": {
+      "signed": true,
+      "identifier": "com.apple.systempreferences",
+      "team_identifier": null,
+      "format": "Mach-O universal (arm64e arm64e.x1)",
+      "cdhashes": [
+        "844845b9dc7315b0e0209cdaa217f4f7ce14dfa4"
+      ],
+      "hash_algorithms": [
+        "sha256"
+      ],
+      "authorities": [
+        "macOS Software Signing",
+        "Apple Code Signing Certification Authority",
+        "Apple Root CA"
+      ],
+      "designated_requirement": "identifier \"com.apple.systempreferences\" and anchor apple",
+      "entitlements": {
+        "application-identifier": "com.apple.systempreferences",
+        "com.apple.Settings.extension.host": true,
+        "com.apple.accounts.appleaccount.fullaccess": true,
+        "com.apple.appleaccount.devicelist.read": true,
+        "com.apple.developer.extension-host.systemprefsapp.appleid": true,
+        "com.apple.developer.extension-host.systemprefsapp.privacy": true,
+        "com.apple.developer.extension-host.systemprefsapp.sharing": true,
+        "com.apple.duetexpertd.SettingsActions": true,
+        "com.apple.extensionkit.host.extension-point-identifiers": [
+          "com.apple.Settings.extension.ui"
+        ],
+        "com.apple.frontboard.launchapplications": true,
+        "com.apple.generativeexperiences.agentSessionStore": true,
+        "com.apple.linkd.registry": true,
+        "com.apple.linkd.transcript.privileged": true,
+        "com.apple.locationd.effective_bundle": true,
+        "com.apple.locationd.usage_oracle": true,
+        "com.apple.private.AmbientDisplay.messaging": true,
+        "com.apple.private.accounts.allaccounts": true,
+        "com.apple.private.appintents-bundle-absolute-paths": [
+          "/System/Library/PrivateFrameworks/Settings.framework"
+        ],
+        "com.apple.private.appintents.extension-host": true,
+        "com.apple.private.assets.change-daemon-config": true,
+        "com.apple.private.biome.client-identifier": "com.apple.systempreferences",
+        "com.apple.private.biome.writer": [
+          "SystemSettings.SearchTerms"
+        ],
+        "com.apple.private.contactsui": true,
+        "com.apple.private.corespotlight.internal": true,
+        "com.apple.private.corespotlight.search.internal": true,
+        "com.apple.private.domain-extension": true,
+        "com.apple.private.extensionkit.host.unsandboxed-extensions-for-extension-points": [
+          "com.apple.Settings.extension.ui"
+        ],
+        "com.apple.private.followup": true,
+        "com.apple.private.hid.client.event-dispatch.internal": true,
+        "com.apple.private.iaaccounts": true,
+        "com.apple.private.intelligenceplatform.client-identifier": "com.apple.systempreferences",
+        "com.apple.private.launchservices.changedefaulthandlers": true,
+        "com.apple.private.linkd.observationStatusRegistry": true,
+        "com.apple.private.security.restricted-application-groups": [
+          "com.apple.systempreferences.cache"
+        ],
+        "com.apple.private.skylight.plugin-power": true,
+        "com.apple.private.systempreferences": true,
+        "com.apple.private.viewbridge.host.command-equivalent.attempt-at-will": true,
+        "com.apple.runningboard.assertions.siri": true,
+        "com.apple.runningboard.launchprocess": true,
+        "com.apple.runningboard.process-state": true,
+        "com.apple.security.application-groups": [
+          "com.apple.systempreferences.cache"
+        ],
+        "com.apple.security.assets.pictures.read-only": true,
+        "com.apple.security.temporary-exception.mach-lookup.global-name": [
+          "com.apple.linkd.extension",
+          "com.apple.linkd.mediator",
+          "com.apple.linkd.registry",
+          "com.apple.linkd.transcript"
+        ]
+      },
+      "timestamp": null,
+      "hardened_runtime": false,
+      "provenance": [
+        {
+          "tool": "codesign",
+          "command": [
+            "/usr/bin/codesign",
+            "-d",
+            "--verbose=4",
+            "$ARTIFACT"
+          ],
+          "tool_version": null,
+          "version_reason": "Tool exposes no uniform stable version flag; executable SHA-256 is a prelaunch file sample and does not prove atomic OS image binding.",
+          "executable_sha256": "f9e0b219e5f934869f9647a2203bfd6bd00a819ad1bf9e617e9e6c14a4bef983",
+          "exit": {
+            "code": 0,
+            "signal": null
+          },
+          "stdout_bytes": 0,
+          "stderr_bytes": 1103
+        },
+        {
+          "tool": "codesign",
+          "command": [
+            "/usr/bin/codesign",
+            "-d",
+            "-r-",
+            "$ARTIFACT"
+          ],
+          "tool_version": null,
+          "version_reason": "Tool exposes no uniform stable version flag; executable SHA-256 is a prelaunch file sample and does not prove atomic OS image binding.",
+          "executable_sha256": "f9e0b219e5f934869f9647a2203bfd6bd00a819ad1bf9e617e9e6c14a4bef983",
+          "exit": {
+            "code": 0,
+            "signal": null
+          },
+          "stdout_bytes": 72,
+          "stderr_bytes": 105
+        },
+        {
+          "tool": "codesign",
+          "command": [
+            "/usr/bin/codesign",
+            "-d",
+            "--entitlements",
+            ":-",
+            "$ARTIFACT"
+          ],
+          "tool_version": null,
+          "version_reason": "Tool exposes no uniform stable version flag; executable SHA-256 is a prelaunch file sample and does not prove atomic OS image binding.",
+          "executable_sha256": "f9e0b219e5f934869f9647a2203bfd6bd00a819ad1bf9e617e9e6c14a4bef983",
+          "exit": {
+            "code": 0,
+            "signal": null
+          },
+          "stdout_bytes": 3448,
+          "stderr_bytes": 193
+        }
+      ],
+      "limitations": [
+        "Entitlements and designated requirements require separate bounded commands.",
+        "Inspected a digest-verified Mach-O byte snapshot; filesystem-bound signing context and trust validation are not examined."
+      ]
+    },
+    "confidence": "observed",
+    "authority": "shipped-artifact",
+    "environment": null,
+    "limitations": [
+      "Entitlements and designated requirements require separate bounded commands.",
+      "Inspected a digest-verified Mach-O byte snapshot; filesystem-bound signing context and trust validation are not examined."
+    ],
+    "relationship_coverage": null,
+    "locations": [],
+    "evidence_links": []
+  },
+  "ui": {
+    "evidence_id": "ev_166755f3ce27add2fb8a08c04e04b9caa7d797cbe8d427cdc9c685018fb74a8a",
+    "operation": "observe_native_ui",
+    "parameters": {
+      "pid": 56688,
+      "window_id": 1632,
+      "screenshot": false,
+      "accessibility": true,
+      "max_nodes": 96
+    },
+    "subject": {
+      "name": "System Settings",
+      "digest": {
+        "sha256": "fc41efef87af1f28d50ce5057334a58b893d9720142807cc8b9d67d43ae90a49"
+      },
+      "local_path": "/System/Applications/System Settings.app/Contents/MacOS/System Settings",
+      "format": "mach-o-universal",
+      "architecture": "arm64"
+    },
+    "limitations": [
+      "Only the explicitly selected already-running process/window is admitted. REA starts no target process and does not change permissions, foreground applications, or restore application data.",
+      "Click uses AXPress; scroll uses AXIncrement/AXDecrement; key-entry sets the selected element's AXValue. Unsupported elements fail without global event fallback.",
+      "Each completed action is followed immediately by capture; delayed UI changes require explicit wait steps. A failed after-capture can follow a completed action, so failure does not prove absence of application effects.",
+      "Scenarios can change app data, cause app network activity and persist changes. The caller explicitly chooses leave-as-is; automatic restoration is unsupported.",
+      "Window matching uses exact PID and window ID for screenshots and unique accessibility geometry. Accessibility paths can change as the UI changes; stale or ambiguous paths fail. Screenshots are scaled to at most 2048 pixels; scenario output is budgeted at 64 MiB and execution is cancelled after 180 seconds."
+    ],
+    "normalized_result": {
+      "scope": "Filtered from REA capture: node titles/values and actual window title omitted.",
+      "window_id": 1632,
+      "node_count": 96,
+      "truncated": true,
+      "gaps": [],
+      "toolbars": [
+        {
+          "role": "AXToolbar",
+          "path": [
+            1
+          ],
+          "actions": [
+            "AXShowMenu"
+          ],
+          "children_count": 1
+        }
+      ]
+    }
+  },
+  "deep_analysis": {
+    "available": false,
+    "reason": "REA session reports provider_missing for strings/procedure/ObjC dispatch analysis; no provider installed or configured. Native metadata and passive UI available. No decompilation or private control-flow claim."
+  }
+}
