@@ -1,4 +1,5 @@
-//! Translation-only WindowServer path. No AppKit objects or foreign writes here.
+//! Translation-only WindowServer path. No foreign writes. Infrequent resting
+//! transitions reconcile AppKit levels on main; translation never uses AppKit.
 //! The registry lock serializes moves against removal before a panel is destroyed.
 use crate::model::Frame;
 use crate::native::SLSMainConnectionID;
@@ -40,6 +41,13 @@ struct Stack {
     sublevel: i32,
 }
 
+fn decoration_stack() -> Stack {
+    Stack {
+        level: crate::native::NS_DECORATION_WINDOW_LEVEL as i32,
+        sublevel: 0,
+    }
+}
+
 struct Motion {
     frame: Frame,
     observed: Frame,
@@ -63,6 +71,11 @@ static ACTIVE_OWNER: AtomicU32 = AtomicU32::new(0);
 static FOCUSED_OWNER: AtomicU32 = AtomicU32::new(0);
 static INTERACTION_OWNER: AtomicU32 = AtomicU32::new(u32::MAX);
 static PROBE_SAMPLES: AtomicU64 = AtomicU64::new(0);
+static SAMPLE_WRITER: Mutex<()> = Mutex::new(());
+// Retained across AppKit registration handoffs, so inactive title redraws do
+// not repeatedly query the foreign owner. Invalidated when hidden/destroyed.
+static RESTING_STACKS: LazyLock<Mutex<HashMap<u32, Stack>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) fn focus(owner: Option<u32>) {
     FOCUSED_OWNER.store(owner.unwrap_or(0), Ordering::Release);
@@ -83,11 +96,69 @@ pub(crate) fn release_interaction() {
 
 pub(crate) fn activate(owner: Option<u32>) {
     let owner = owner.unwrap_or(0);
-    if ACTIVE_OWNER.swap(owner, Ordering::AcqRel) != owner {
-        if let Some(motion) = WINDOWS.lock().unwrap().get_mut(&owner) {
+    let previous = ACTIVE_OWNER.swap(owner, Ordering::AcqRel);
+    if previous != owner {
+        let mut windows = WINDOWS.lock().unwrap();
+        if let Some(motion) = windows.get_mut(&previous) {
+            unsafe {
+                let _pool = crate::native::AutoreleasePoolGuard::new();
+                rest_owner(previous, motion, true);
+            }
+        }
+        if let Some(motion) = windows.get_mut(&owner) {
             motion.order_dirty = true;
         }
+        drop(windows);
         wake();
+    }
+}
+
+pub(crate) fn forget_resting_stack(ring: u32) {
+    RESTING_STACKS.lock().unwrap().remove(&ring);
+}
+
+unsafe fn rest_owner(owner: u32, motion: &mut Motion, refresh: bool) {
+    if crate::mission_control::active() {
+        return;
+    }
+    let mut cached = RESTING_STACKS.lock().unwrap();
+    if !refresh && cached.contains_key(&motion.ring.id) {
+        return;
+    }
+    let Some((_, level)) = server_state(owner) else {
+        return;
+    };
+    let Some(api) = api() else { return };
+    let stack = Stack {
+        level,
+        sublevel: (api.get_sublevel)(SLSMainConnectionID(), owner),
+    };
+    if !crate::decoration::set_resting_levels(
+        motion.ring.id,
+        motion.title.map(|s| s.id),
+        level as i64,
+    ) {
+        return;
+    }
+    if transact(
+        None,
+        Some((owner, motion.border_visible, stack)),
+        motion.ring,
+        motion.title,
+        true,
+    ) {
+        // A level demotion and relative order in one transaction can settle
+        // at the front of the new band on this host. Once demotion commits,
+        // explicitly insert our surfaces directly above the resting owner.
+        crate::decoration::order_resting_panels(
+            owner,
+            motion.border_visible.then_some(motion.ring.id),
+            motion.title.map(|s| s.id),
+        );
+        cached.insert(motion.ring.id, stack);
+        motion.stack = Some(stack);
+        motion.order_dirty = false;
+        motion.ordered_at = Some(Instant::now());
     }
 }
 
@@ -174,9 +245,8 @@ fn start_worker() {
                     if active || was_active || idle_check || generation != last_generation {
                         let _pool = crate::native::AutoreleasePoolGuard::new();
                         for (owner, revision) in &entries {
-                            // Native dragging can raise the owner after its move
-                            // notification. Reassert relative order throughout
-                            // the gesture, including samples without movement.
+                            // Reassert our chrome band throughout the gesture,
+                            // including samples without movement.
                             sample_owner(*owner, *revision, active || idle_check);
                         }
                         if idle_check {
@@ -284,21 +354,24 @@ pub(crate) unsafe fn register(
         }
         return;
     }
-    WINDOWS.lock().unwrap().insert(
-        owner,
-        Motion {
-            frame,
-            observed: frame,
-            ring,
-            title,
-            moved: false,
-            border_visible,
-            order_dirty: true,
-            revision: REVISION.fetch_add(1, Ordering::Relaxed),
-            stack: None,
-            ordered_at: None,
-        },
-    );
+    let mut motion = Motion {
+        frame,
+        observed: frame,
+        ring,
+        title,
+        moved: false,
+        border_visible,
+        order_dirty: true,
+        revision: REVISION.fetch_add(1, Ordering::Relaxed),
+        stack: None,
+        ordered_at: None,
+    };
+    let mut windows = WINDOWS.lock().unwrap();
+    if !is_active(owner) {
+        rest_owner(owner, &mut motion, false);
+    }
+    windows.insert(owner, motion);
+    drop(windows);
     start_worker();
     wake();
 }
@@ -339,6 +412,33 @@ pub(crate) unsafe fn follow(owner: u32) -> bool {
     handled.unwrap_or(false)
 }
 
+/// Native movement should not wait for the polling thread to be scheduled.
+/// Serialize the complete sample/write with that thread so neither can apply
+/// an older frame over a newer one. No AppKit or manager access here.
+pub(crate) unsafe fn notified_motion(owner: u32) -> bool {
+    let revision = match WINDOWS.try_lock() {
+        Ok(windows) => windows.get(&owner).map(|m| m.revision),
+        Err(_) => {
+            wake();
+            return true;
+        }
+    };
+    let Some(revision) = revision else {
+        return false;
+    };
+    if !is_active(owner) || crate::mission_control::active() {
+        return true;
+    }
+    let _pool = crate::native::AutoreleasePoolGuard::new();
+    sample_owner(owner, revision, true);
+    wake();
+    WINDOWS
+        .try_lock()
+        .ok()
+        .and_then(|w| w.get(&owner).map(|m| translation_only(m.frame, m.observed)))
+        .unwrap_or(true)
+}
+
 pub(crate) fn sampled_frame(owner: u32) -> Option<Frame> {
     WINDOWS.try_lock().ok()?.get(&owner).map(|m| m.observed)
 }
@@ -377,6 +477,9 @@ pub(crate) fn reorder(owner: u32) -> bool {
 }
 
 unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
+    let Ok(_writer) = SAMPLE_WRITER.try_lock() else {
+        return;
+    };
     if crate::mission_control::active() || !is_active(owner) {
         return;
     }
@@ -385,16 +488,10 @@ unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
     }
     // One-window metadata comes directly from the server even when the main loop
     // or its notification cache is behind a foreign app's native drag.
-    let Some((frame, level)) = server_state(owner) else {
+    let Some(frame) = server_bounds(owner) else {
         return;
     };
-    let Some(api) = api() else {
-        return;
-    };
-    let stack = Stack {
-        level,
-        sublevel: (api.get_sublevel)(SLSMainConnectionID(), owner),
-    };
+    let stack = decoration_stack();
     let Ok(mut windows) = WINDOWS.try_lock() else {
         return;
     };
@@ -454,14 +551,13 @@ unsafe fn transact(
         }
     }
     if let Some((owner, border_visible, stack)) = order {
-        // Relative ordering is constrained by level AND sublevel. A native
-        // activation can promote the owner while both companions stay behind.
-        // Copy its exact strata, then order above it, preserving other apps.
+        // The active owner gets the high chrome band. Inactive companions
+        // match their owner and sit immediately above it in ordinary stacking.
         for surface in Some(ring).into_iter().chain(title) {
             (api.set_level)(transaction, surface.id, stack.level);
             (api.set_sublevel)(transaction, surface.id, stack.sublevel);
         }
-        let mut above = owner;
+        let mut above = if is_active(owner) { 0 } else { owner };
         if let Some(title) = title {
             (api.order)(transaction, title.id, 1, above);
             above = title.id;
@@ -496,12 +592,7 @@ pub(crate) unsafe fn smoke_pair(
                 y: base.y + (step % 5) as f64 * 50.0,
                 ..base
             };
-            let api = api().ok_or("direct companion transaction unavailable")?;
-            let (_, level) = server_state(owner).ok_or("probe anchor missing")?;
-            let stack = Stack {
-                level,
-                sublevel: (api.get_sublevel)(SLSMainConnectionID(), owner),
-            };
+            let stack = decoration_stack();
             if !transact(
                 Some(frame),
                 Some((owner, true, stack)),
@@ -566,6 +657,9 @@ pub(crate) unsafe fn smoke_independent_tracking(
     owner: u32,
     ring: Surface,
     title: Surface,
+    other_client: u32,
+    bar: u32,
+    tabs: u32,
 ) -> Result<Frame, String> {
     struct Cleanup {
         owner: u32,
@@ -575,6 +669,7 @@ pub(crate) unsafe fn smoke_independent_tracking(
         fn drop(&mut self) {
             PROBE_MODE.store(0, Ordering::Relaxed);
             remove(self.owner, self.ring);
+            forget_resting_stack(self.ring);
             wake();
         }
     }
@@ -604,12 +699,13 @@ pub(crate) unsafe fn smoke_independent_tracking(
         if tx.is_null() {
             return Err("probe stacking transaction missing".into());
         }
-        let level = if step % 4 == 2 { 1 } else { 0 };
+        let level = [0, 3, 8, 500][step % 4];
         let sublevel = if step % 2 == 1 { 17 } else { 0 };
         (api.move_window)(tx, owner, NSPoint::new(frame.x, frame.y));
         (api.set_level)(tx, owner, level);
         (api.set_sublevel)(tx, owner, sublevel);
         (api.order)(tx, owner, 1, 0);
+        (api.order)(tx, other_client, 1, 0);
         (api.commit)(tx, 1);
         CFRelease(tx);
         let actual = (api.get_sublevel)(SLSMainConnectionID(), owner);
@@ -618,15 +714,19 @@ pub(crate) unsafe fn smoke_independent_tracking(
                 "probe sublevel query failed at step {step}: expected={sublevel} actual={actual}"
             ));
         }
+        if step < 8 {
+            notified_motion(owner);
+        }
         let deadline = std::time::Instant::now() + Duration::from_millis(250);
         loop {
             let matches_stack = [ring, title].iter().all(|s| {
-                server_state(s.id).is_some_and(|(_, l)| l == level)
-                    && (api.get_sublevel)(SLSMainConnectionID(), s.id) == sublevel
+                server_state(s.id).is_some_and(|(_, l)| l == decoration_stack().level)
+                    && (api.get_sublevel)(SLSMainConnectionID(), s.id) == 0
             });
             if smoke_position(frame, ring, title).is_ok()
                 && smoke_order(owner, ring.id, title.id)
                 && matches_stack
+                && smoke_hierarchy(owner, ring.id, title.id, other_client, bar, tabs)
             {
                 break;
             }
@@ -643,9 +743,55 @@ pub(crate) unsafe fn smoke_independent_tracking(
         }
         last = frame;
     }
+    // Put both simulated clients in ordinary strata, with the other client
+    // above the owner. Deactivation must lower our chrome into that stack.
+    let api = api().ok_or("stacking transaction API missing")?;
+    let tx = (api.create)(SLSMainConnectionID());
+    if tx.is_null() {
+        return Err("probe inactive stacking transaction missing".into());
+    }
+    for client in [owner, other_client] {
+        (api.set_level)(tx, client, 0);
+        (api.set_sublevel)(tx, client, 17);
+        (api.order)(tx, client, 1, 0);
+    }
+    (api.commit)(tx, 1);
+    CFRelease(tx);
     // Real input is ignored in probe mode. An inactive registry must stop
     // querying owners, while reactivation resumes without rebuilding surfaces.
     activate(None);
+    let deadline = Instant::now() + Duration::from_millis(250);
+    loop {
+        let strata = [ring, title].iter().all(|s| {
+            server_state(s.id).is_some_and(|(_, level)| level == 0)
+                && (api.get_sublevel)(SLSMainConnectionID(), s.id) == 17
+        });
+        let relative = matches!(
+            smoke_target_ranks(&[owner, ring.id, title.id, other_client]).as_slice(),
+            [Some(o), Some(r), Some(t), Some(c)] if c < r && r < t && t < o
+        );
+        if strata && relative {
+            break;
+        }
+        if Instant::now() >= deadline {
+            return Err(format!(
+                "inactive chrome did not return immediately above its owner: strata={strata} ranks={:?} levels={:?} sublevels={:?}",
+                smoke_target_ranks(&[owner, ring.id, title.id, other_client]),
+                [owner, ring.id, title.id, other_client].map(|id| server_state(id).map(|(_, l)| l)),
+                [owner, ring.id, title.id, other_client]
+                    .map(|id| (api.get_sublevel)(SLSMainConnectionID(), id))
+            ));
+        }
+        // Resting transitions deliberately reconcile through AppKit on main;
+        // unlike the 16 gesture/idle samples, allow its presentation to settle.
+        use cocoa::base::id;
+        use objc::{class, msg_send, sel, sel_impl};
+        let app: id = msg_send![class!(NSApplication), sharedApplication];
+        let _: () = msg_send![app, updateWindows];
+        let run_loop: id = msg_send![class!(NSRunLoop), currentRunLoop];
+        let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.005_f64];
+        let _: () = msg_send![run_loop, runUntilDate: until];
+    }
     std::thread::sleep(Duration::from_millis(10));
     let before = PROBE_SAMPLES.load(Ordering::Relaxed);
     follow(owner);
@@ -706,17 +852,38 @@ unsafe fn smoke_order(owner: u32, ring: u32, title: u32) -> bool {
 }
 
 unsafe fn smoke_ranks(owner: u32, ring: u32, title: u32) -> [Option<isize>; 3] {
+    let ranks = smoke_target_ranks(&[ring, title, owner]);
+    [ranks[0], ranks[1], ranks[2]]
+}
+
+unsafe fn smoke_hierarchy(
+    owner: u32,
+    ring: u32,
+    title: u32,
+    other: u32,
+    bar: u32,
+    tabs: u32,
+) -> bool {
+    match smoke_target_ranks(&[owner, ring, title, other, bar, tabs]).as_slice() {
+        [Some(o), Some(r), Some(t), Some(c), Some(b), Some(a)] => {
+            b < r && b < t && a < r && a < t && r < o && t < o && r < c && t < c
+        }
+        _ => false,
+    }
+}
+
+unsafe fn smoke_target_ranks(targets: &[u32]) -> Vec<Option<isize>> {
     // Only the on-screen list guarantees front-to-back ordering. These are
     // transparent, empty probe panels, with no pixels or user interaction.
     let list = crate::native::CGWindowListCopyWindowInfo(1, 0);
     if list.is_null() {
-        return [None; 3];
+        return vec![None; targets.len()];
     }
-    let mut ranks = [None; 3];
+    let mut ranks = vec![None; targets.len()];
     for index in 0..crate::native::CFArrayGetCount(list) {
         let info = crate::native::CFArrayGetValueAtIndex(list, index) as cocoa::base::id;
         if let Some(id) = crate::native::nsdict_i64(info, "kCGWindowNumber") {
-            for (slot, target) in [ring, title, owner].iter().enumerate() {
+            for (slot, target) in targets.iter().enumerate() {
                 if id == *target as i64 {
                     ranks[slot] = Some(index);
                 }

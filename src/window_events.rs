@@ -119,9 +119,9 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
         return;
     }
     if matches!(event, 806 | 807) {
-        // Wake the independent single writer rather than applying a callback's
-        // potentially stale geometry over a newer server sample.
-        if crate::companion_motion::follow(id) {
+        // Sample fresh server geometry inline, serialized with the fallback
+        // worker so a callback cannot rewind a newer sample.
+        if crate::companion_motion::notified_motion(id) {
             return;
         }
         // RetroMac also handles main-thread server events inline. Avoid adding

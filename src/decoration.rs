@@ -638,6 +638,8 @@ impl WindowDecoration {
 
     unsafe fn hide(&self) {
         self.suspend_motion();
+        let ring: i64 = msg_send![self.ring, windowNumber];
+        crate::companion_motion::forget_resting_stack(ring as u32);
         let _: () = msg_send![self.ring, orderOut: nil];
         let _: () = msg_send![self.panel, orderOut: nil];
     }
@@ -813,9 +815,52 @@ impl Drop for WindowDecoration {
     }
 }
 
+/// Infrequent focus/lifecycle transition only. Keep AppKit's cached panel level
+/// aligned when leaving the high drag band; translation never calls AppKit.
+pub(crate) unsafe fn set_resting_levels(ring: u32, title: Option<u32>, level: i64) -> bool {
+    if libc::pthread_main_np() == 0 {
+        return false;
+    }
+    let app: id = msg_send![class!(NSApplication), sharedApplication];
+    for number in Some(ring).into_iter().chain(title) {
+        let panel: id = msg_send![app, windowWithWindowNumber: number as i64];
+        if panel == nil {
+            return false;
+        }
+        let _: () = msg_send![panel, setLevel: level];
+    }
+    true
+}
+
+pub(crate) unsafe fn order_resting_panels(owner: u32, ring: Option<u32>, title: Option<u32>) {
+    let app: id = msg_send![class!(NSApplication), sharedApplication];
+    let mut above = owner;
+    for number in title.into_iter().chain(ring) {
+        let panel: id = msg_send![app, windowWithWindowNumber: number as i64];
+        if panel != nil {
+            let _: () = msg_send![panel, orderWindow: 1_i64 relativeTo: above as i64];
+            above = number;
+        }
+    }
+}
+
 unsafe fn make_panel(mouse_transparent: bool) -> id {
-    let panel: id = msg_send![class!(NSPanel), alloc];
-    let panel: id = msg_send![panel, initWithContentRect: NSRect::new(NSPoint::new(0.0,0.0),NSSize::new(1.0,1.0)) styleMask: NS_WINDOW_STYLE_MASK_BORDERLESS | NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL backing: NS_BACKING_STORE_BUFFERED defer: NO];
+    make_window(mouse_transparent, false)
+}
+
+unsafe fn make_window(mouse_transparent: bool, client: bool) -> id {
+    let window_class = if client {
+        class!(NSWindow)
+    } else {
+        class!(NSPanel)
+    };
+    let style = if client {
+        NS_WINDOW_STYLE_MASK_BORDERLESS
+    } else {
+        NS_WINDOW_STYLE_MASK_BORDERLESS | NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL
+    };
+    let panel: id = msg_send![window_class, alloc];
+    let panel: id = msg_send![panel, initWithContentRect: NSRect::new(NSPoint::new(0.0,0.0),NSSize::new(1.0,1.0)) styleMask: style backing: NS_BACKING_STORE_BUFFERED defer: NO];
     let clear: id = msg_send![class!(NSColor), clearColor];
     let _: () = msg_send![panel, setOpaque: NO];
     let _: () = msg_send![panel, setBackgroundColor: clear];
@@ -826,7 +871,7 @@ unsafe fn make_panel(mouse_transparent: bool) -> id {
     let _: () = msg_send![panel, setCollectionBehavior: tab_panel_collection_behavior()];
     let _: () = msg_send![panel, setAnimationBehavior: 2_i64]; // none
     let _: () = msg_send![panel, setAccessibilityElement: NO];
-    let _: () = msg_send![panel, setLevel: 0_i64]; // owners are enumerated at CG layer zero
+    let _: () = msg_send![panel, setLevel: NS_DECORATION_WINDOW_LEVEL];
     panel
 }
 
@@ -1306,11 +1351,21 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
         height: 30.0,
     };
     let probes = [
+        ProbeOwner(make_window(true, true)),
         ProbeOwner(make_panel(true)),
+        ProbeOwner(make_panel(true)),
+        ProbeOwner(make_window(true, true)),
         ProbeOwner(make_panel(true)),
         ProbeOwner(make_panel(true)),
     ];
-    for probe in &probes {
+    for (index, probe) in probes.iter().enumerate() {
+        let level = match index {
+            0 => 0_i64,
+            3 => 500,
+            4 | 5 => NS_I3_BAR_WINDOW_LEVEL,
+            _ => NS_DECORATION_WINDOW_LEVEL,
+        };
+        let _: () = msg_send![probe.0, setLevel: level];
         let view: id = msg_send![probe.0, contentView];
         let _: () = msg_send![view, setWantsLayer: YES];
         let _: () = msg_send![probe.0, setFrame: ns_rect_from_ax_frame(ordering_base) display: NO];
@@ -1334,6 +1389,9 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
         owner_id as u32,
         surface(probes[1].0),
         surface(probes[2].0),
+        surface(probes[3].0).id,
+        surface(probes[4].0).id,
+        surface(probes[5].0).id,
     )?;
     Ok(())
 }

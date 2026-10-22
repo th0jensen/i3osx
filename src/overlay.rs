@@ -68,7 +68,7 @@ impl TabOverlay {
         let _: () = msg_send![panel, setIgnoresMouseEvents: NO];
         let _: () = msg_send![panel, setHidesOnDeactivate: NO];
         let _: () = msg_send![panel, setReleasedWhenClosed: NO];
-        let _: () = msg_send![panel, setLevel: NS_FLOATING_WINDOW_LEVEL + 1];
+        let _: () = msg_send![panel, setLevel: NS_I3_BAR_WINDOW_LEVEL];
         let behavior = tab_panel_collection_behavior();
         let _: () = msg_send![panel, setCollectionBehavior: behavior];
 
@@ -97,7 +97,7 @@ impl TabOverlay {
         let _: () = msg_send![guard_panel, setIgnoresMouseEvents: NO];
         let _: () = msg_send![guard_panel, setHidesOnDeactivate: NO];
         let _: () = msg_send![guard_panel, setReleasedWhenClosed: NO];
-        let _: () = msg_send![guard_panel, setLevel: NS_FLOATING_WINDOW_LEVEL + 2];
+        let _: () = msg_send![guard_panel, setLevel: NS_I3_GUARD_WINDOW_LEVEL];
         let _: () = msg_send![guard_panel, setCollectionBehavior: behavior];
 
         let guard_content_view: id = msg_send![class!(NSView), alloc];
@@ -261,7 +261,7 @@ impl TabOverlay {
         if suppress_input || mouse_in_reveal_strip(frame) {
             let _: () = msg_send![self.guard_panel, orderOut: nil];
         } else {
-            let _: () = msg_send![self.guard_panel, setLevel: NS_FLOATING_WINDOW_LEVEL + 2];
+            let _: () = msg_send![self.guard_panel, setLevel: NS_I3_GUARD_WINDOW_LEVEL];
             let _: () = msg_send![self.guard_panel, displayIfNeeded];
             let _: () = msg_send![self.guard_panel, orderFrontRegardless];
         }

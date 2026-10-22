@@ -109,7 +109,11 @@ impl Drop for AutoreleasePoolGuard {
 pub(crate) const NS_WINDOW_STYLE_MASK_BORDERLESS: u64 = 0;
 pub(crate) const NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL: u64 = 1 << 7;
 pub(crate) const NS_BACKING_STORE_BUFFERED: u64 = 2;
-pub(crate) const NS_FLOATING_WINDOW_LEVEL: i64 = 3;
+// Explicit i3 presentation bands, above CoreGraphics' dragging level (500).
+// Bars and their input guards remain above all decoration surfaces.
+pub(crate) const NS_DECORATION_WINDOW_LEVEL: i64 = 501;
+pub(crate) const NS_I3_BAR_WINDOW_LEVEL: i64 = 502;
+pub(crate) const NS_I3_GUARD_WINDOW_LEVEL: i64 = 503;
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_CAN_JOIN_ALL_SPACES: u64 = 1 << 0;
 #[cfg(test)]
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE: u64 = 1 << 1;
