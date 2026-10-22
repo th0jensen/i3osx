@@ -1,0 +1,74 @@
+{
+  "recorded_at_utc": "2026-10-22T22:55:59.392361+00:00",
+  "branch": "feature/i3-window-decorations",
+  "deployed_runtime": "f50af1ee30a76d1785bf18ffe5e6872ca0843104",
+  "installed_pid": 97524,
+  "installed_sha256": "1e04b8c0428a6471ec103fefae48761b9f3d1b8add9e43f13596ae3d0ef93ccc",
+  "backup": "/Users/thomas/Library/Application Support/i3osx/deployment-backups/20261023-005359-qa19-resize-minimize",
+  "config_unchanged": true,
+  "source_sha256": {
+    "src/companion_motion.rs": "ff2271a6dd3eb1a2b402401d12e0faeb17079b9638ce04f64d8fbca8ef4e3774",
+    "src/config.rs": "168db34a650406cec566c7b20db2c3507fcbf9f4503c002551421afb3fa80414",
+    "src/corners.rs": "3299e36a7b4e20685ed9675eb2294974203618491bd2d3114ab0046977042b99",
+    "src/decoration.rs": "b65883c2b6be82f122732349e6fa83fd90172127c8a4d93e57d601009b25d955",
+    "src/events.rs": "b645a01e23adc8b59a1a2d7bd927b06f16529f3182b1960cfa1542472b1f2292",
+    "src/layout.rs": "d72b0fb3211a501cb03384218bd6f2699a48a8dc32508585d50605a50ada8747",
+    "src/main.rs": "06ea706b69814685840c7ef21e37cf37b9f140b2c93e9a3d4acabfb863ae3e29",
+    "src/manager.rs": "811bc6da5e44869323632b86543db8110afb18c0c1729332d0c918a5848655cc",
+    "src/mission_control.rs": "f8f9b00de5b6e519a66f6348c55c2272d345b79c7e11bb864081d49649e3c0bd",
+    "src/model.rs": "741ebd1bbd8c7ec33d1a4c58d39b95131c3457a279dc4017f85e29f0202a5ffd",
+    "src/native.rs": "135dc6fde655942a404801036e4c96e2fb1e9b5c9c0304a2997a9d6676b7d391",
+    "src/overlay.rs": "d3b498d860551b1286d60a2a92c4305cc73691d13ac98354fea1a3d9db44ad09",
+    "src/smoke.rs": "386b09c310aef011a6b59c21b30b07cb234f758f5dae8ba390229a9674fccc0c",
+    "src/spacebar.rs": "8380ce300591f5c5c597ecc092061dc2cf86a0f740bfe6c406787d8d952dcaf4",
+    "src/window_events.rs": "b4f7a73471a938b7d41b182e14aa131b3834574133ef82c6036062afd47954f9"
+  },
+  "requests": [
+    {
+      "request": "Do not select a window underneath while resizing.",
+      "cause_in_source": "Bounds-only pointer selection excludes native resize grips outside the rectangle. Split resizing used a remembered tiled selection even when another window received the pointer.",
+      "implementation": "Prefer CGEvent field 92 (receiving window), then NSEvent windowNumber. Without window ID use front-to-back hit testing, respecting target PID and untracked occlusion, with 6 pt padding for tracked owners. Split resize requires the actual interaction owner. Existing pointer focus lease survives stale native focus reads until release.",
+      "unit_tests": [
+        "native_resize_grips_keep_the_front_owner_over_a_window_underneath",
+        "mouse_recipient_beats_geometric_overlap_and_never_falls_through",
+        "pointer_fallback_preserves_occlusion_and_target_process",
+        "own_panels_cannot_become_native_interaction_owners",
+        "pointer_focus_survives_drag_resize_and_mouse_up_until_fresh_native_confirmation"
+      ],
+      "runtime_probe": "Never-posted CG mouse event with conflicting geometric window 100002 and receiving window 100001; production extraction selects receiver and target PID. Held-resize stale focus is also checked against hidden decoration colors.",
+      "readiness": "Deployed; real overlapping resize QA pending."
+    },
+    {
+      "request": "Hide border/title when minimization starts, rather than after animation.",
+      "cause_in_source": "WindowServer 816/1326 removed tracking using a try-lock but deferred hiding/destroying surfaces to main. Main-thread latency could keep borders visible.",
+      "implementation": "On the notification thread, commit order-out for owned registered surfaces and remove the registry entry under the same lock used by server writers. Do not drop lifecycle notifications on registry contention. Share the existing 1 s lifecycle suppression with repaint and registration; AX minimize is an additional path, and AX restore clears suppression. App-level AX minimize/restore subscriptions supplement per-window subscriptions.",
+      "runtime_probe": "Inject production notification 816 only for owned empty/input-transparent panels while main is blocked. Check registry removal, both surfaces absent from on-screen ordering, stale registration rejection, no continued sampling, and restoration after suppression clears.",
+      "readiness": "Deployed; real OS notification timing and minimize/restore animation QA pending."
+    }
+  ],
+  "validation": {
+    "just_check": "PASS: formatting, 128 unit tests, debug and release builds",
+    "just_render_smoke": "PASS",
+    "just_install": "PASS: signing, byte-identical signed render preflight, installed LaunchAgent running",
+    "just_smoke": "PASS: installed signature, Accessibility, hidden probes, corner journal; installed PID remains running",
+    "inventory": {
+      "displays": 1,
+      "tiled": 0,
+      "floating": 2,
+      "border_only": 0
+    },
+    "corner_radius": 0.5,
+    "raw_output": "resize-minimize-regression-checks.txt"
+  },
+  "limits": [
+    "No user-window drag, resize, focus, minimize, app restart or synthetic input was performed.",
+    "The minimize probe injects a notification; it does not validate when macOS delivers it during a real Dock animation.",
+    "Optional private transaction APIs were available on this host. Behavior without those APIs still relies on main-thread removal.",
+    "Real rapid-drag gap under load remains P1. Eventual bounds/order matches are not a display synchrony measurement."
+  ],
+  "primary_references": [
+    "Apple CoreGraphics CGEventTypes.h: kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent=92, kCGEventTargetUnixProcessID=40",
+    "https://github.com/klotzbrocken/RetroMac/blob/182f3ffed69133638cf0f4654c52a70aba8353e6/Sources/Desktop/WindowBorderController.swift",
+    "https://github.com/NUIKit/CGSInternal/blob/master/CGSEvent.h"
+  ]
+}

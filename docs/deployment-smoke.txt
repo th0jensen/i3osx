@@ -449,3 +449,24 @@ Other user QA pending:
   The user is testing the live desktop while the Mac remains in use.
 
 See window-decorations-qa.md for configuration, shortcuts and platform limits.
+
+
+QA19 — resize ownership / minimize-start, 23 October 2026
+Runtime: f50af1ee30a76d1785bf18ffe5e6872ca0843104; branch feature/i3-window-decorations.
+- Bounds-only hit testing and stale split selection could choose a window under
+  a floating resize. Event receiver targeting and a 6 pt grip fallback now select
+  the interaction owner; split resizing requires that actual owner.
+- WindowServer lifecycle callbacks now hide registered surfaces before main
+  delivery and remove tracking without a lossy try-lock. The shared 1 s lifecycle
+  gate rejects stale repaint/registration; AX minimize/restore is a fallback.
+- just check PASS: 128 tests, formatting, debug/release builds.
+- just render-smoke, just install and just smoke PASS. Signed installation is
+  running as PID 97524. Global radius 0.5 and its journal verified; config unchanged.
+- New never-posted event probe verifies receiver metadata. Owned invisible-panel
+  minimize-start injection passes with main blocked, rejects stale registration
+  and restores afterward. User windows were not operated on.
+- Manual overlapping resize and real minimize/restore timing remain open; native
+  rapid-drag gap under load is still P1. No toolbar collapse mode was added.
+- Backup: /Users/thomas/Library/Application Support/i3osx/deployment-backups/20261023-005359-qa19-resize-minimize
+- Evidence: evidence/resize-minimize-regression.json
+- Raw checks: evidence/resize-minimize-regression-checks.txt
