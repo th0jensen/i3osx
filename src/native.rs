@@ -1135,6 +1135,11 @@ pub(crate) unsafe fn discover_window_inventory(
 
         let bundle_id = app_bundle_id(app);
         let app_display_name = app_name(app);
+        // This system service renders cursor accessories (Caps Lock/input
+        // source UI), never independent application client windows.
+        if is_cursor_accessory_service(bundle_id.as_deref()) {
+            continue;
+        }
 
         // Accessory apps (policy != 0) are skipped unless they are explicitly opted in:
         // Steam's visible windows live in the accessory "Steam Helper" process, and other
@@ -1446,10 +1451,20 @@ pub(crate) unsafe fn is_trackable_window(element: AXUIElementRef) -> bool {
     };
     let native_controls = ["AXCloseButton", "AXDefaultButton", "AXCancelButton"]
         .iter()
-        .any(|attr| ax_attribute_has_value(element, attr));
+        .any(|attr| ax_attribute_is_element(element, attr));
     let movable = ax_attribute_settable(element, "AXPosition");
     let titled = ax_string_value(element, "AXTitle").is_some_and(|title| !title.trim().is_empty());
-    if accepts_interactive_window(auxiliary, movable, titled, native_controls, false) {
+    let focusable = ax_attribute_settable(element, "AXMain")
+        || ax_attribute_settable(element, "AXFocused")
+        || ax_bool(element, "AXModal").unwrap_or(false);
+    if accepts_interactive_window(
+        auxiliary,
+        movable,
+        titled,
+        native_controls,
+        false,
+        focusable,
+    ) {
         return true;
     }
     accepts_interactive_window(
@@ -1458,6 +1473,7 @@ pub(crate) unsafe fn is_trackable_window(element: AXUIElementRef) -> bool {
         titled,
         native_controls,
         has_actionable_window_content(element),
+        focusable,
     )
 }
 
@@ -1467,8 +1483,15 @@ fn accepts_interactive_window(
     titled: bool,
     native_controls: bool,
     actionable: bool,
+    focusable: bool,
 ) -> bool {
-    native_controls || actionable || (!auxiliary && movable && titled)
+    // Cursor accessories can expose buttons (Caps Lock/input-source actions).
+    // Actionable descendants alone do not make a nonactivating HUD a client.
+    native_controls || (focusable && (actionable || (!auxiliary && movable && titled)))
+}
+
+fn is_cursor_accessory_service(bundle_id: Option<&str>) -> bool {
+    bundle_id == Some("com.apple.TextInputUI.xpc.CursorUIViewService")
 }
 
 unsafe fn has_actionable_window_content(window: AXUIElementRef) -> bool {
@@ -1673,17 +1696,37 @@ mod application_exclusion_tests {
         // A title, role and nominal movement alone do not make a floating HUD
         // interactive (e.g. a Caps Lock indicator). Size is not the criterion.
         assert!(!accepts_interactive_window(
-            true, false, false, false, false
+            true, false, false, false, false, false
         ));
-        assert!(!accepts_interactive_window(true, true, true, false, false));
         assert!(!accepts_interactive_window(
-            false, false, true, false, false
+            true, true, true, false, false, false
+        ));
+        assert!(!accepts_interactive_window(
+            false, false, true, false, false, false
+        ));
+        // A cursor accessory may contain a clickable Caps Lock action. Even
+        // a standard-role, titled/movable wrapper must not qualify on that.
+        assert!(!accepts_interactive_window(
+            true, true, true, false, true, false
+        ));
+        assert!(!accepts_interactive_window(
+            false, true, true, false, true, false
         ));
         // Ordinary Settings, non-movable About with a close control, and a
         // sheet/alert with actionable content all retain their borders.
-        assert!(accepts_interactive_window(false, true, true, false, false));
-        assert!(accepts_interactive_window(true, false, true, true, false));
-        assert!(accepts_interactive_window(true, false, false, false, true));
+        assert!(accepts_interactive_window(
+            false, true, true, false, false, true
+        ));
+        assert!(accepts_interactive_window(
+            true, false, true, true, false, false
+        ));
+        assert!(accepts_interactive_window(
+            true, false, false, false, true, true
+        ));
+        assert!(is_cursor_accessory_service(Some(
+            "com.apple.TextInputUI.xpc.CursorUIViewService"
+        )));
+        assert!(!is_cursor_accessory_service(Some("dev.athas.browser")));
     }
 
     #[test]
@@ -2065,6 +2108,18 @@ pub(crate) unsafe fn ax_attribute_has_value(element: AXUIElementRef, attribute: 
     true
 }
 
+unsafe fn ax_attribute_is_element(element: AXUIElementRef, attribute: &str) -> bool {
+    let mut value: CFTypeRef = ptr::null();
+    let error = AXUIElementCopyAttributeValue(element, ax_string(attribute), &mut value);
+    if value.is_null() {
+        return false;
+    }
+    let is_element =
+        error == 0 && core_foundation::base::CFGetTypeID(value) == AXUIElementGetTypeID();
+    CFRelease(value);
+    is_element
+}
+
 pub(crate) unsafe fn ax_string_value(element: AXUIElementRef, attribute: &str) -> Option<String> {
     let mut value: CFTypeRef = ptr::null();
     if AXUIElementCopyAttributeValue(element, ax_string(attribute), &mut value) != 0
@@ -2290,6 +2345,7 @@ unsafe extern "C" {
 
     pub(crate) fn AXIsProcessTrustedWithOptions(options: CFTypeRef) -> u8;
     pub(crate) fn AXUIElementCreateApplication(pid: pid_t) -> AXUIElementRef;
+    fn AXUIElementGetTypeID() -> usize;
     pub(crate) fn AXUIElementGetPid(element: AXUIElementRef, pid: *mut pid_t) -> AXError;
     pub(crate) fn AXUIElementCopyAttributeValue(
         element: AXUIElementRef,
