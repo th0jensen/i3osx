@@ -30,28 +30,18 @@ pub(crate) unsafe fn run() -> Result<(), String> {
             println!("{}", decoration::describe_titlebar(window));
         }
     }
-    let replacement = tiled
+    let clients = floating
         .iter()
-        .chain(&floating)
-        .filter(|window| {
-            let policy = decoration::policy_for(&config, window);
-            policy.enabled && decoration::replacement_height(window, policy).is_some()
-        })
+        .filter(|window| window.decoration_only)
         .count();
     println!(
-        "smoke: accessibility=granted displays={} tiled={} floating={} native-title-replacements={} offscreen-title=rendered hidden-companion-geometry=passed transparent-server-transactions=64/64 layer-hierarchy=16/16 inline=8 idle=8 main-loop=blocked inactive-culling=passed mission-control-hide-pause-restore=passed",
+        "smoke: accessibility=granted displays={} tiled={} floating={} design=B border-only-clients={} offscreen-title=rendered hidden-companion-geometry=passed transparent-server-transactions=64/64 layer-hierarchy=16/16 inline=8 idle=8 main-loop=blocked inactive-culling=passed mission-control-hide-pause-restore=passed",
         screens.len(),
         tiled.len(),
         floating.len(),
-        replacement
+        clients
     );
-    println!(
-        "smoke: {}",
-        corners::smoke_status(
-            config.decorations.corner_mode,
-            config.decorations.corner_radius()
-        )?
-    );
+    println!("smoke: {}", corners::smoke_status()?);
     if let Some(id) = owner.window_id {
         let start = std::time::Instant::now();
         let mut reads = 0;

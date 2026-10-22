@@ -41,11 +41,11 @@ struct Stack {
     sublevel: i32,
 }
 
-fn decoration_stack() -> Stack {
-    Stack {
-        level: crate::native::NS_DECORATION_WINDOW_LEVEL as i32,
-        sublevel: 0,
-    }
+unsafe fn owner_stack(owner: u32, level: i32) -> Option<Stack> {
+    Some(Stack {
+        level,
+        sublevel: (api()?.get_sublevel)(SLSMainConnectionID(), owner),
+    })
 }
 
 struct Motion {
@@ -102,7 +102,7 @@ pub(crate) fn interact(owner: Option<u32>) {
 
 pub(crate) fn release_interaction() {
     if INTERACTION_OWNER.swap(u32::MAX, Ordering::AcqRel) != u32::MAX {
-        // Keep the interacted owner's style and high layer until a new native
+        // Keep the interacted owner's style and tracking until a new native
         // read confirms the post-gesture focus. Never replay pre-drag focus.
         AWAITING_NATIVE_FOCUS.store(true, Ordering::Release);
     }
@@ -502,10 +502,12 @@ unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
     }
     // One-window metadata comes directly from the server even when the main loop
     // or its notification cache is behind a foreign app's native drag.
-    let Some(frame) = server_bounds(owner) else {
+    let Some((frame, level)) = server_state(owner) else {
         return;
     };
-    let stack = decoration_stack();
+    let Some(stack) = owner_stack(owner, level) else {
+        return;
+    };
     let Ok(mut windows) = WINDOWS.try_lock() else {
         return;
     };
@@ -565,13 +567,13 @@ unsafe fn transact(
         }
     }
     if let Some((owner, border_visible, stack)) = order {
-        // The active owner gets the high chrome band. Inactive companions
-        // match their owner and sit immediately above it in ordinary stacking.
+        // Match owner strata for active and inactive windows. Never raise
+        // decoration surfaces into a band above system switcher/overview UI.
         for surface in Some(ring).into_iter().chain(title) {
             (api.set_level)(transaction, surface.id, stack.level);
             (api.set_sublevel)(transaction, surface.id, stack.sublevel);
         }
-        let mut above = if is_active(owner) { 0 } else { owner };
+        let mut above = owner;
         if let Some(title) = title {
             (api.order)(transaction, title.id, 1, above);
             above = title.id;
@@ -606,7 +608,8 @@ pub(crate) unsafe fn smoke_pair(
                 y: base.y + (step % 5) as f64 * 50.0,
                 ..base
             };
-            let stack = decoration_stack();
+            let (_, level) = server_state(owner).ok_or("probe anchor missing")?;
+            let stack = owner_stack(owner, level).ok_or("probe stacking API missing")?;
             if !transact(
                 Some(frame),
                 Some((owner, true, stack)),
@@ -713,7 +716,7 @@ pub(crate) unsafe fn smoke_independent_tracking(
         if tx.is_null() {
             return Err("probe stacking transaction missing".into());
         }
-        let level = [0, 3, 8, 500][step % 4];
+        let level = [0, 3, 8, 19][step % 4];
         let sublevel = if step % 2 == 1 { 17 } else { 0 };
         (api.move_window)(tx, owner, NSPoint::new(frame.x, frame.y));
         (api.set_level)(tx, owner, level);
@@ -734,8 +737,8 @@ pub(crate) unsafe fn smoke_independent_tracking(
         let deadline = std::time::Instant::now() + Duration::from_millis(250);
         loop {
             let matches_stack = [ring, title].iter().all(|s| {
-                server_state(s.id).is_some_and(|(_, l)| l == decoration_stack().level)
-                    && (api.get_sublevel)(SLSMainConnectionID(), s.id) == 0
+                server_state(s.id).is_some_and(|(_, l)| l == level)
+                    && (api.get_sublevel)(SLSMainConnectionID(), s.id) == sublevel
             });
             if smoke_position(frame, ring, title).is_ok()
                 && smoke_order(owner, ring.id, title.id)
@@ -880,7 +883,9 @@ unsafe fn smoke_hierarchy(
 ) -> bool {
     match smoke_target_ranks(&[owner, ring, title, other, bar, tabs]).as_slice() {
         [Some(o), Some(r), Some(t), Some(c), Some(b), Some(a)] => {
-            b < r && b < t && a < r && a < t && r < o && t < o && r < c && t < c
+            // Synthetic system UI is above chrome AND top tabs; the status
+            // bar intentionally retains its previous high placement.
+            b < c && c < r && c < t && c < a && r < o && t < o
         }
         _ => false,
     }

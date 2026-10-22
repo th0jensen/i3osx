@@ -1,6 +1,7 @@
-//! An explicitly enabled global preference experiment, independent of overlays.
-//! Preserve the original property-list type, including absence, before any write.
-use crate::config::{CornerMode, app_support_dir};
+//! Restore journals left by the retired Design C corner experiment.
+//! Design B never applies a global preference override.
+//! Retain the journal's original property-list type and absence when restoring.
+use crate::config::app_support_dir;
 use cocoa::base::{id, nil};
 use cocoa::foundation::{NSString, NSUInteger};
 use core_foundation::base::{CFRelease, CFTypeRef};
@@ -8,9 +9,8 @@ use core_foundation::string::CFStringRef;
 use objc::{class, msg_send, sel, sel_impl};
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
-use std::io::Write;
 use std::os::fd::AsRawFd;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 #[derive(Debug, Serialize, Deserialize)]
 struct Journal {
@@ -22,8 +22,6 @@ struct Journal {
 pub(crate) struct CornerPreference {
     path: PathBuf,
     lock: Option<File>,
-    active: bool,
-    applied: Option<Vec<u8>>,
 }
 
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -52,8 +50,6 @@ impl CornerPreference {
         Self {
             path: app_support_dir().join("corner-preference-journal.json"),
             lock: None,
-            active: false,
-            applied: None,
         }
     }
 
@@ -76,43 +72,9 @@ impl CornerPreference {
         Ok(())
     }
 
-    pub(crate) unsafe fn reconcile(&mut self, mode: CornerMode, radius: f64) {
-        let result = (|| {
-            self.acquire()?;
-            if !self.active {
-                self.restore_owned()?;
-            }
-            if mode == CornerMode::Native {
-                self.restore_owned()?;
-                self.active = false;
-                return Ok(());
-            }
-            let number: id = msg_send![class!(NSNumber), numberWithDouble: radius];
-            let applied = encode(number)?;
-            if self.active && self.applied.as_deref() == Some(applied.as_slice()) {
-                return Ok(());
-            }
-            if self.active {
-                self.restore_owned()?;
-            }
-            let original = read_value()?;
-            // Preserve even a pre-existing matching value; it belongs to the user.
-            let journal = Journal {
-                version: 1,
-                original,
-                applied: applied.clone(),
-            };
-            write_journal(&self.path, &journal)?;
-            write_value(Some(&applied))?;
-            self.active = true;
-            self.applied = Some(applied);
-            eprintln!(
-                "i3osx: experimental corner radius {radius} enabled globally; applications pick it up when reopened; no applications were restarted"
-            );
-            Ok::<_, String>(())
-        })();
-        if let Err(error) = result {
-            eprintln!("i3osx: corner preference: {error}");
+    pub(crate) unsafe fn recover(&mut self) {
+        if let Err(error) = self.acquire().and_then(|_| self.restore_owned()) {
+            eprintln!("i3osx: corner recovery: {error}");
         }
     }
 
@@ -136,8 +98,6 @@ impl CornerPreference {
         }
         write_value(journal.original.as_deref())?;
         fs::remove_file(&self.path).map_err(|e| e.to_string())?;
-        self.active = false;
-        self.applied = None;
         eprintln!(
             "i3osx: restored the original global corner preference; existing windows may need their app reopened"
         );
@@ -151,7 +111,6 @@ impl CornerPreference {
         if let Err(error) = self.restore_owned() {
             eprintln!("i3osx: corner restore: {error}");
         }
-        self.active = false;
         self.lock = None;
     }
 }
@@ -166,19 +125,6 @@ impl Drop for CornerPreference {
 
 fn restoration_allowed(current: Option<&[u8]>, applied: &[u8]) -> bool {
     current == Some(applied)
-}
-
-fn write_journal(path: &Path, journal: &Journal) -> Result<(), String> {
-    let staging = path.with_extension("staging");
-    let data = serde_json::to_vec_pretty(journal).map_err(|e| e.to_string())?;
-    let mut file = File::create(&staging).map_err(|e| e.to_string())?;
-    file.write_all(&data)
-        .and_then(|_| file.sync_all())
-        .map_err(|e| e.to_string())?;
-    fs::rename(&staging, path).map_err(|e| e.to_string())?;
-    File::open(path.parent().unwrap())
-        .and_then(|dir| dir.sync_all())
-        .map_err(|e| e.to_string())
 }
 
 unsafe fn encode(value: id) -> Result<Vec<u8>, String> {
@@ -211,25 +157,16 @@ unsafe fn read_value() -> Result<Option<Vec<u8>>, String> {
     encoded.map(Some)
 }
 
-pub(crate) unsafe fn smoke_status(mode: CornerMode, radius: f64) -> Result<String, String> {
-    let path = app_support_dir().join("corner-preference-journal.json");
-    if mode == CornerMode::Native {
-        return Ok("native corner mode".into());
+pub(crate) unsafe fn smoke_status() -> Result<String, String> {
+    if app_support_dir()
+        .join("corner-preference-journal.json")
+        .exists()
+    {
+        return Err(
+            "retired corner override still has an ownership journal; inspect recovery logs".into(),
+        );
     }
-    let journal: Journal = serde_json::from_slice(
-        &fs::read(&path).map_err(|e| format!("corner ownership journal: {e}"))?,
-    )
-    .map_err(|e| e.to_string())?;
-    let number: id = msg_send![class!(NSNumber), numberWithDouble:radius];
-    if journal.applied != encode(number)? {
-        return Err("corner journal does not match the configured radius".into());
-    }
-    if !restoration_allowed(read_value()?.as_deref(), &journal.applied) {
-        return Err("current corner preference differs from the owned journal".into());
-    }
-    Ok(format!(
-        "corner radius {radius} matches the durable ownership journal"
-    ))
+    Ok("Design B: native corners; no owned override journal".into())
 }
 
 unsafe fn write_value(encoded: Option<&[u8]>) -> Result<(), String> {

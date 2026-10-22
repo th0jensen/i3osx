@@ -68,7 +68,7 @@ impl TabOverlay {
         let _: () = msg_send![panel, setIgnoresMouseEvents: NO];
         let _: () = msg_send![panel, setHidesOnDeactivate: NO];
         let _: () = msg_send![panel, setReleasedWhenClosed: NO];
-        let _: () = msg_send![panel, setLevel: NS_I3_BAR_WINDOW_LEVEL];
+        let _: () = msg_send![panel, setLevel: NS_I3_TAB_WINDOW_LEVEL];
         let behavior = tab_panel_collection_behavior();
         let _: () = msg_send![panel, setCollectionBehavior: behavior];
 

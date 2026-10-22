@@ -109,11 +109,12 @@ impl Drop for AutoreleasePoolGuard {
 pub(crate) const NS_WINDOW_STYLE_MASK_BORDERLESS: u64 = 0;
 pub(crate) const NS_WINDOW_STYLE_MASK_NONACTIVATING_PANEL: u64 = 1 << 7;
 pub(crate) const NS_BACKING_STORE_BUFFERED: u64 = 2;
-// Explicit i3 presentation bands, above CoreGraphics' dragging level (500).
-// Bars and their input guards remain above all decoration surfaces.
-pub(crate) const NS_DECORATION_WINDOW_LEVEL: i64 = 501;
-pub(crate) const NS_I3_BAR_WINDOW_LEVEL: i64 = 502;
-pub(crate) const NS_I3_GUARD_WINDOW_LEVEL: i64 = 503;
+// Owner-relative decorations; top tabs stay below system presentation.
+// Keep the status bar at its previously deployed level, per user preference.
+pub(crate) const NS_DECORATION_WINDOW_LEVEL: i64 = 0;
+pub(crate) const NS_I3_TAB_WINDOW_LEVEL: i64 = 4;
+pub(crate) const NS_I3_GUARD_WINDOW_LEVEL: i64 = 5;
+pub(crate) const NS_I3_STATUS_WINDOW_LEVEL: i64 = 502;
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_CAN_JOIN_ALL_SPACES: u64 = 1 << 0;
 #[cfg(test)]
 pub(crate) const NS_WINDOW_COLLECTION_BEHAVIOR_MOVE_TO_ACTIVE_SPACE: u64 = 1 << 1;
@@ -745,7 +746,7 @@ pub(crate) unsafe fn cg_window_snapshots() -> Vec<CGWindowSnapshot> {
         }
 
         let layer = nsdict_i64(dict, "kCGWindowLayer").unwrap_or_default();
-        if layer != 0 {
+        if !(0..=19).contains(&layer) {
             continue;
         }
 
@@ -1187,21 +1188,20 @@ pub(crate) unsafe fn discover_window_inventory(
             }
         }
 
-        let window_count = CFArrayGetCount(value as CFArrayRef);
-        let app_has_document_windows = (0..window_count).any(|window_index| {
-            let element =
-                CFArrayGetValueAtIndex(value as CFArrayRef, window_index) as AXUIElementRef;
+        let candidates = decoration_window_candidates(value as CFArrayRef);
+        let app_has_document_windows = candidates.0.iter().copied().any(|element| {
             !element.is_null()
                 && is_tilable_window(app, element)
                 && ax_attribute_has_value(element, "AXDocument")
         });
-        for window_index in 0..window_count {
-            let element =
-                CFArrayGetValueAtIndex(value as CFArrayRef, window_index) as AXUIElementRef;
+        for &element in &candidates.0 {
             if element.is_null() || !is_trackable_window(element) {
                 continue;
             }
             let candidate_has_document = ax_attribute_has_value(element, "AXDocument");
+            let decoration_only = is_auxiliary_window(element)
+                || !is_tilable_window(app, element)
+                || !should_manage_window_kind(app_has_document_windows, candidate_has_document);
 
             let Some(frame) = ax_frame(element) else {
                 continue;
@@ -1214,7 +1214,9 @@ pub(crate) unsafe fn discover_window_inventory(
             // AXWindows includes other Spaces. Prefer the native AX→CG identity and reject
             // off-Space AX elements before using frame/title inference as a compatibility fallback.
             let native_id = native_window_id(element);
-            let window_id = if let Some(native_id) = native_id {
+            let window_id = if let Some(native_id) =
+                native_id.filter(|id| !decoration_only || !claimed_cg_window_ids.contains(id))
+            {
                 cg_windows
                     .iter()
                     .any(|snapshot| snapshot.owner_pid == pid && snapshot.window_id == native_id)
@@ -1225,7 +1227,16 @@ pub(crate) unsafe fn discover_window_inventory(
                     .filter(|snapshot| !claimed_cg_window_ids.contains(&snapshot.window_id))
                     .cloned()
                     .collect();
-                on_screen_window_id_for(&available, pid, frame, &raw_title)
+                if decoration_only {
+                    // An attached AX sheet may report its parent's CG ID. Only
+                    // claim a different surface when its actual frame matches.
+                    available
+                        .iter()
+                        .find(|s| s.owner_pid == pid && !frame_needs_update(s.frame, frame))
+                        .map(|s| s.window_id)
+                } else {
+                    on_screen_window_id_for(&available, pid, frame, &raw_title)
+                }
             };
             let Some(window_id) = window_id else {
                 continue;
@@ -1249,13 +1260,8 @@ pub(crate) unsafe fn discover_window_inventory(
                 app_display_name.as_deref(),
                 &raw_title,
             );
-            let is_floating = starts_floating(action, floating_windows.contains(&persistent_key));
-            if !is_floating
-                && (!is_tilable_window(app, element)
-                    || !should_manage_window_kind(app_has_document_windows, candidate_has_document))
-            {
-                continue;
-            }
+            let is_floating = decoration_only
+                || starts_floating(action, floating_windows.contains(&persistent_key));
             let (min_width, min_height) = if is_floating {
                 (60.0, 40.0)
             } else {
@@ -1274,6 +1280,7 @@ pub(crate) unsafe fn discover_window_inventory(
                 frame,
                 element,
                 manager_index: 0,
+                decoration_only,
             };
             if is_floating {
                 floating.push(window);
@@ -1371,6 +1378,7 @@ pub(crate) unsafe fn discover_frontmost_focus() -> Option<ManagedWindow> {
         frame,
         element,
         manager_index: 0,
+        decoration_only: is_auxiliary_window(element),
     })
 }
 
@@ -1378,36 +1386,116 @@ pub(crate) unsafe fn discover_frontmost_window() -> Option<ManagedWindow> {
     discover_frontmost_focus()
 }
 
-pub(crate) unsafe fn is_real_window(element: AXUIElementRef) -> bool {
-    ax_string_value(element, "AXRole").as_deref() == Some("AXWindow")
-}
-
 fn should_manage_window_kind(app_has_document_windows: bool, candidate_has_document: bool) -> bool {
     !app_has_document_windows || candidate_has_document
 }
 
 pub(crate) unsafe fn is_tilable_window(_app: id, element: AXUIElementRef) -> bool {
-    is_trackable_window(element) && ax_attribute_settable(element, "AXSize")
+    is_trackable_window(element)
+        && !is_auxiliary_window(element)
+        && ax_attribute_settable(element, "AXPosition")
+        && ax_attribute_settable(element, "AXSize")
 }
 
 pub(crate) unsafe fn is_trackable_window(element: AXUIElementRef) -> bool {
-    if !is_real_window(element) {
-        return false;
-    }
-
     if ax_bool(element, "AXMinimized").unwrap_or(false)
         || ax_bool(element, "AXFullScreen").unwrap_or(false)
-        || ax_bool(element, "AXModal").unwrap_or(false)
     {
         return false;
     }
 
-    let subrole = ax_string_value(element, "AXSubrole");
-    if subrole.as_deref() != Some("AXStandardWindow") {
-        return false;
-    }
+    decoration_window_kind(
+        ax_string_value(element, "AXRole").as_deref(),
+        ax_string_value(element, "AXSubrole").as_deref(),
+        ax_bool(element, "AXModal").unwrap_or(false),
+    )
+    .is_some()
+}
 
-    ax_attribute_settable(element, "AXPosition")
+// Some providers expose sheets as their own AX role; AppKit alerts usually
+// use AXWindow with AXDialog/AXSystemDialog subroles. Menus/tooltips stay out.
+fn decoration_window_kind(role: Option<&str>, subrole: Option<&str>, modal: bool) -> Option<bool> {
+    match role {
+        Some("AXSheet" | "AXDialog" | "AXAlert") => Some(true),
+        Some("AXWindow") if modal => Some(true),
+        Some("AXWindow") => match subrole {
+            Some("AXStandardWindow") => Some(false),
+            Some("AXDialog" | "AXSystemDialog" | "AXFloatingWindow") => Some(true),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+unsafe fn is_auxiliary_window(element: AXUIElementRef) -> bool {
+    decoration_window_kind(
+        ax_string_value(element, "AXRole").as_deref(),
+        ax_string_value(element, "AXSubrole").as_deref(),
+        ax_bool(element, "AXModal").unwrap_or(false),
+    ) == Some(true)
+}
+
+struct DecorationCandidates(Vec<AXUIElementRef>);
+impl Drop for DecorationCandidates {
+    fn drop(&mut self) {
+        for &element in &self.0 {
+            unsafe {
+                CFRelease(element as CFTypeRef);
+            }
+        }
+    }
+}
+
+unsafe fn decoration_window_candidates(windows: CFArrayRef) -> DecorationCandidates {
+    let mut result = DecorationCandidates(Vec::new());
+    let mut pending = std::collections::VecDeque::new();
+    for index in 0..CFArrayGetCount(windows).min(256) {
+        let element = CFArrayGetValueAtIndex(windows, index) as AXUIElementRef;
+        if !element.is_null() {
+            CFRetain(element as CFTypeRef);
+            pending.push_back((element, 0));
+        }
+    }
+    while let Some((element, depth)) = pending.pop_front() {
+        if result
+            .0
+            .iter()
+            .any(|&other| ax_elements_equal(other, element))
+            || result.0.len() >= 256
+        {
+            CFRelease(element as CFTypeRef);
+            continue;
+        }
+        result.0.push(element);
+        if depth >= 4 {
+            continue;
+        }
+        for attribute in ["AXSheets", "AXChildren"] {
+            let mut children: CFTypeRef = ptr::null();
+            if AXUIElementCopyAttributeValue(element, ax_string(attribute), &mut children) != 0
+                || children.is_null()
+            {
+                continue;
+            }
+            for index in 0..CFArrayGetCount(children as CFArrayRef).min(128) {
+                if pending.len() + result.0.len() >= 256 {
+                    break;
+                }
+                let child = CFArrayGetValueAtIndex(children as CFArrayRef, index) as AXUIElementRef;
+                if !child.is_null()
+                    && matches!(
+                        ax_string_value(child, "AXRole").as_deref(),
+                        Some("AXWindow" | "AXSheet" | "AXDialog" | "AXAlert")
+                    )
+                {
+                    CFRetain(child as CFTypeRef);
+                    pending.push_back((child, depth + 1));
+                }
+            }
+            CFRelease(children);
+        }
+    }
+    result
 }
 
 fn starts_floating(action: Option<RuleAction>, manual_floating: bool) -> bool {
@@ -1464,6 +1552,31 @@ pub(crate) fn rule_action_for_window(
 #[cfg(test)]
 mod application_exclusion_tests {
     use super::*;
+
+    #[test]
+    fn dialogs_alerts_sheets_and_utilities_are_border_clients_while_menus_are_excluded() {
+        for (role, subrole, modal) in [
+            ("AXWindow", "AXDialog", false),
+            ("AXWindow", "AXSystemDialog", false),
+            ("AXWindow", "AXFloatingWindow", false),
+            ("AXWindow", "AXStandardWindow", true),
+            ("AXSheet", "", false),
+            ("AXDialog", "", false),
+            ("AXAlert", "", false),
+        ] {
+            assert_eq!(
+                decoration_window_kind(Some(role), Some(subrole), modal),
+                Some(true)
+            );
+        }
+        assert_eq!(
+            decoration_window_kind(Some("AXWindow"), Some("AXStandardWindow"), false),
+            Some(false)
+        );
+        for role in ["AXMenu", "AXMenuItem", "AXPopover", "AXGroup", "AXButton"] {
+            assert_eq!(decoration_window_kind(Some(role), None, true), None);
+        }
+    }
 
     #[test]
     fn ignored_apps_are_floating_owners_rather_than_discarded() {

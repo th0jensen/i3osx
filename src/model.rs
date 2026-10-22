@@ -87,6 +87,7 @@ pub(crate) struct ManagedWindow {
     pub(crate) frame: Frame,
     pub(crate) element: AXUIElementRef,
     pub(crate) manager_index: usize,
+    pub(crate) decoration_only: bool,
 }
 
 impl Clone for ManagedWindow {
@@ -103,6 +104,7 @@ impl Clone for ManagedWindow {
             frame: self.frame,
             element: self.element,
             manager_index: self.manager_index,
+            decoration_only: self.decoration_only,
         }
     }
 }
@@ -497,6 +499,7 @@ mod window_identity_tests {
             frame: Frame::default(),
             element,
             manager_index: 0,
+            decoration_only: false,
         })
     }
 

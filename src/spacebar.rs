@@ -221,7 +221,7 @@ unsafe fn create_panel(screen: ScreenInfo) -> SpacebarPanel {
     let _: () = msg_send![panel, setIgnoresMouseEvents: YES];
     let _: () = msg_send![panel, setHidesOnDeactivate: NO];
     let _: () = msg_send![panel, setReleasedWhenClosed: NO];
-    let _: () = msg_send![panel, setLevel: NS_I3_BAR_WINDOW_LEVEL];
+    let _: () = msg_send![panel, setLevel: NS_I3_STATUS_WINDOW_LEVEL];
     let _: () = msg_send![panel, setCollectionBehavior: chrome_panel_collection_behavior()];
     let content: id = msg_send![class!(NSView), alloc];
     let content: id =

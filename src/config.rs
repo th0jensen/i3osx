@@ -26,9 +26,6 @@ pub(crate) struct DecorationConfig {
     pub(crate) title_height_points: f64,
     pub(crate) border_width_points: f64,
     pub(crate) border_overlap_points: f64,
-    pub(crate) titlebar_mode: TitlebarMode,
-    pub(crate) corner_mode: CornerMode,
-    pub(crate) corner_radius_points: f64,
 }
 
 impl Default for DecorationConfig {
@@ -39,11 +36,6 @@ impl Default for DecorationConfig {
             title_height_points: 22.0,
             border_width_points: 2.0,
             border_overlap_points: 0.0,
-            titlebar_mode: TitlebarMode::Auto,
-            // The global preference affects applications outside our decoration rules.
-            // Enabling decorations alone must not opt into that experiment.
-            corner_mode: CornerMode::Native,
-            corner_radius_points: 0.25,
         }
     }
 }
@@ -60,11 +52,6 @@ impl DecorationConfig {
     pub(crate) fn border_overlap(&self) -> f64 {
         finite_clamp(self.border_overlap_points, 0.0, 0.0, self.border_width())
     }
-
-    pub(crate) fn corner_radius(&self) -> f64 {
-        // Zero is AppKit's "not overridden" sentinel for this undocumented key.
-        finite_clamp(self.corner_radius_points, 0.25, 0.001, 0.5)
-    }
 }
 
 fn finite_clamp(value: f64, fallback: f64, min: f64, max: f64) -> f64 {
@@ -75,32 +62,11 @@ fn finite_clamp(value: f64, fallback: f64, min: f64, max: f64) -> f64 {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum TitlebarMode {
-    #[default]
-    Auto,
-    External,
-    Replace,
-}
-
-#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum CornerMode {
-    #[default]
-    Native,
-    SquareExperimental,
-}
-
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(crate) struct DecorationRule {
     pub(crate) bundle_id: Option<String>,
     pub(crate) title_contains: Option<String>,
     pub(crate) enabled: Option<bool>,
-    pub(crate) titlebar_mode: Option<TitlebarMode>,
-    // Explicitly measured full native titlebar height, including its controls.
-    // Never infer this from an arbitrary toolbar or cover client content by default.
-    pub(crate) native_titlebar_height: Option<f64>,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -405,8 +371,6 @@ mod config_tests {
         let config: AppConfig =
             toml::from_str("[general]\nghostty_toggle_script = '/tmp/toggle'").unwrap();
         assert!(config.decorations.enabled);
-        assert_eq!(config.decorations.corner_mode, CornerMode::Native);
-        assert_eq!(config.decorations.titlebar_mode, TitlebarMode::Auto);
     }
 
     #[test]
@@ -428,20 +392,40 @@ mod config_tests {
     }
 
     #[test]
-    fn corner_radius_stays_positive_and_overlap_stays_inside_the_border() {
+    fn overlap_stays_inside_the_border() {
         let config = DecorationConfig {
-            corner_radius_points: 0.0,
             border_width_points: 1.0,
             border_overlap_points: 5.0,
             ..Default::default()
         };
-        assert_eq!(config.corner_radius(), 0.001);
         assert_eq!(config.border_overlap(), 1.0);
-        let config = DecorationConfig {
-            corner_radius_points: f64::NAN,
-            ..Default::default()
-        };
-        assert_eq!(config.corner_radius(), 0.25);
+    }
+
+    #[test]
+    fn retired_design_c_settings_cannot_enable_replacement_or_corner_override() {
+        let config: AppConfig = toml::from_str(
+            r#"
+            [decorations]
+            titlebar_mode = "replace"
+            corner_mode = "square_experimental"
+            corner_radius_points = 0.25
+            [[decoration_rules]]
+            bundle_id = "test.app"
+            titlebar_mode = "replace"
+            native_titlebar_height = 28
+        "#,
+        )
+        .unwrap();
+        let saved = toml::to_string(&config).unwrap();
+        for key in [
+            "titlebar_mode",
+            "native_titlebar_height",
+            "corner_mode",
+            "corner_radius_points",
+        ] {
+            assert!(!saved.contains(key));
+        }
+        assert!(config.decorations.enabled);
     }
 }
 

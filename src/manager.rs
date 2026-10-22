@@ -163,7 +163,7 @@ pub(crate) struct WindowManager {
     pub(crate) windows: Vec<ManagedWindow>,
     pub(crate) floating_inventory: Vec<ManagedWindow>,
     decorations: RefCell<Decorations>,
-    decoration_policies: HashMap<WindowKey, (DecorationPolicy, Option<f64>)>,
+    decoration_policies: HashMap<WindowKey, DecorationPolicy>,
     native_focused: Option<WindowKey>,
     previous_floating_focus: Option<WindowKey>,
     last_floating_focus: Option<WindowKey>,
@@ -206,12 +206,7 @@ impl WindowManager {
         let mut policies = HashMap::new();
         for window in &self.floating_inventory {
             let policy = decoration::policy_for(&self.config, window);
-            let replacement = if policy.enabled {
-                decoration::replacement_height(window, policy)
-            } else {
-                None
-            };
-            policies.insert(window.key(), (policy, replacement));
+            policies.insert(window.key(), policy);
         }
         self.decoration_policies = policies;
         // Reserve room only when a floater is first decorated or ends a drag. Never
@@ -220,11 +215,10 @@ impl WindowManager {
         let mouse_down: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
         if mouse_down == 0 && self.decoration_drag.is_none() {
             for window in &mut self.floating_inventory {
-                if self.native_focused.as_ref() != Some(&window.key()) {
+                if window.decoration_only || self.native_focused.as_ref() != Some(&window.key()) {
                     continue;
                 }
-                let Some((policy, replacement)) = self.decoration_policies.get(&window.key())
-                else {
+                let Some(policy) = self.decoration_policies.get(&window.key()) else {
                     continue;
                 };
                 if !policy.enabled {
@@ -233,7 +227,7 @@ impl WindowManager {
                 let Some(index) = screen_index_for_frame(&screens, window.frame) else {
                     continue;
                 };
-                let above = if replacement.is_none() && self.config.decorations.floating_titlebar {
+                let above = if self.config.decorations.floating_titlebar {
                     self.config.decorations.title_height()
                 } else {
                     0.0
@@ -380,7 +374,7 @@ impl WindowManager {
         for (floating, windows) in [(true, &self.floating_inventory)] {
             for window in windows {
                 let key = window.key();
-                let Some((policy, replacement)) = self.decoration_policies.get(&key) else {
+                let Some(policy) = self.decoration_policies.get(&key) else {
                     continue;
                 };
                 if !policy.enabled {
@@ -405,7 +399,7 @@ impl WindowManager {
                         .filter_map(|p| {
                             self.floating_inventory
                                 .iter()
-                                .find(|w| p.matches_runtime(&w.key()))
+                                .find(|w| !w.decoration_only && p.matches_runtime(&w.key()))
                         })
                         .collect();
                     let active = group
@@ -433,7 +427,6 @@ impl WindowManager {
                     owner,
                     floating,
                     tabs,
-                    replacement: *replacement,
                     focused,
                 });
             }
@@ -459,7 +452,7 @@ impl WindowManager {
                 .filter_map(|p| {
                     self.floating_inventory
                         .iter()
-                        .find(|w| p.matches_runtime(&w.key()))
+                        .find(|w| !w.decoration_only && p.matches_runtime(&w.key()))
                 })
                 .collect();
             if available.is_empty() {
@@ -496,7 +489,7 @@ impl WindowManager {
         let Some(focused) = discover_frontmost_focus().and_then(|focused| {
             self.floating_inventory
                 .iter()
-                .find(|w| w.same_window(&focused))
+                .find(|w| !w.decoration_only && w.same_window(&focused))
                 .cloned()
         }) else {
             eprintln!("i3osx: float a window before joining a floating tab group");
@@ -510,12 +503,13 @@ impl WindowManager {
             .and_then(|key| {
                 self.floating_inventory
                     .iter()
-                    .find(|w| w.key() == *key && w.key() != focused.key())
+                    .find(|w| !w.decoration_only && w.key() == *key && w.key() != focused.key())
             })
             .filter(|w| screen_index_for_frame(&screens, w.frame) == focused_screen)
             .or_else(|| {
                 self.floating_inventory.iter().find(|w| {
-                    w.key() != focused.key()
+                    !w.decoration_only
+                        && w.key() != focused.key()
                         && screen_index_for_frame(&screens, w.frame) == focused_screen
                 })
             })
@@ -677,10 +671,7 @@ impl WindowManager {
         let config = load_config();
         let state = load_state();
         let mut corners = CornerPreference::new();
-        corners.reconcile(
-            config.decorations.corner_mode,
-            config.decorations.corner_radius(),
-        );
+        corners.recover();
         let floating_groups = state
             .floating_groups
             .iter()
@@ -1749,10 +1740,7 @@ impl WindowManager {
 
     pub(crate) unsafe fn reload_config(&mut self) {
         self.config = load_config();
-        self.corners.reconcile(
-            self.config.decorations.corner_mode,
-            self.config.decorations.corner_radius(),
-        );
+        self.corners.recover();
         self.decorations.borrow_mut().clear();
         self.bottom_padding = crate::spacebar::reload();
         eprintln!("i3osx: reloaded config from {}", config_path().display());
@@ -2991,6 +2979,14 @@ impl WindowManager {
             return;
         };
 
+        if window.decoration_only
+            || self
+                .floating_inventory
+                .iter()
+                .any(|w| w.decoration_only && w.same_window(&window))
+        {
+            return;
+        }
         let key = window.key().persistent();
         if self.floating_windows.remove(&key) {
             self.detach_floating_key(&window.key());

@@ -52,6 +52,7 @@ fn main() {
                 },
                 element: native::AXUIElementCreateApplication(std::process::id() as libc::pid_t),
                 manager_index: 0,
+                decoration_only: false,
             };
             match decoration::smoke_render(&owner)
                 .and_then(|_| decoration::smoke_server_motion(&owner))

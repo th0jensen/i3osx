@@ -1,6 +1,6 @@
 //! Companion surfaces belong to an owner window, never to a global floating layer.
 //! A transparent ring ignores input; the title surface alone handles activation/drag.
-use crate::config::{AppConfig, TitlebarMode};
+use crate::config::AppConfig;
 use crate::model::{Frame, ManagedWindow, WindowKey};
 use crate::native::*;
 use crate::overlay::{
@@ -20,8 +20,6 @@ use std::sync::{Arc, Condvar, Mutex, OnceLock};
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct DecorationPolicy {
     pub(crate) enabled: bool,
-    pub(crate) mode: TitlebarMode,
-    pub(crate) native_height: Option<f64>,
 }
 
 pub(crate) unsafe fn policy_for(config: &AppConfig, window: &ManagedWindow) -> DecorationPolicy {
@@ -32,8 +30,6 @@ pub(crate) unsafe fn policy_for(config: &AppConfig, window: &ManagedWindow) -> D
 fn policy_for_identity(config: &AppConfig, bundle: Option<&str>, title: &str) -> DecorationPolicy {
     let mut policy = DecorationPolicy {
         enabled: config.decorations.enabled,
-        mode: config.decorations.titlebar_mode,
-        native_height: None,
     };
     for rule in &config.decoration_rules {
         if rule
@@ -50,104 +46,8 @@ fn policy_for_identity(config: &AppConfig, bundle: Option<&str>, title: &str) ->
         if let Some(enabled) = rule.enabled {
             policy.enabled = enabled && config.decorations.enabled;
         }
-        if let Some(mode) = rule.titlebar_mode {
-            policy.mode = mode;
-        }
-        if let Some(height) = rule.native_titlebar_height {
-            policy.native_height =
-                (height.is_finite() && (18.0..=80.0).contains(&height)).then_some(height);
-        }
     }
     policy
-}
-
-/// Discover only a proven, separate title area. Unified toolbars and unknown trees
-/// fall back to an external strip. A rule can supply an explicitly measured height.
-pub(crate) unsafe fn replacement_height(
-    window: &ManagedWindow,
-    policy: DecorationPolicy,
-) -> Option<f64> {
-    if policy.mode == TitlebarMode::External {
-        return None;
-    }
-    if let Some(height) = policy.native_height {
-        return Some(height);
-    }
-    let title_frame = copy_element(window.element, "AXTitleUIElement").and_then(|title| {
-        let frame = ax_frame(title);
-        CFRelease(title as CFTypeRef);
-        frame
-    });
-    let close = copy_element(window.element, "AXCloseButton")?;
-    let close_frame = ax_frame(close);
-    CFRelease(close as CFTypeRef);
-    let close_frame = close_frame?;
-    let height = ((close_frame.y - window.frame.y) * 2.0 + close_frame.height).round();
-    if !(18.0..=48.0).contains(&height)
-        || title_frame.is_some_and(|title| {
-            title.y < window.frame.y || title.y + title.height > window.frame.y + height + 1.0
-        })
-    {
-        return None;
-    }
-    let mut children: CFTypeRef = ptr::null();
-    if AXUIElementCopyAttributeValue(window.element, ax_string("AXChildren"), &mut children) != 0
-        || children.is_null()
-    {
-        return None;
-    }
-    let mut content_below = false;
-    let mut overlaps = false;
-    if CFArrayGetCount(children as CFArrayRef) > 100 {
-        CFRelease(children);
-        return None;
-    }
-    let chrome: Vec<_> = [
-        "AXCloseButton",
-        "AXMinimizeButton",
-        "AXZoomButton",
-        "AXFullScreenButton",
-        "AXTitleUIElement",
-    ]
-    .into_iter()
-    .filter_map(|attr| copy_element(window.element, attr))
-    .collect();
-    for index in 0..CFArrayGetCount(children as CFArrayRef).min(100) {
-        let child = CFArrayGetValueAtIndex(children as CFArrayRef, index) as AXUIElementRef;
-        // Only the actual native controls/title can be excluded. Arbitrary
-        // toolbar buttons and labels must participate in the overlap check.
-        if chrome
-            .iter()
-            .any(|element| ax_elements_equal(*element, child))
-        {
-            continue;
-        }
-        // AppKit may represent a plain single-window heading as a native tab
-        // group (notably Ghostty). Preserve multi-tab controls, but a single tab
-        // can be represented by our one-owner title without losing selection.
-        if ax_string_value(child, "AXRole").as_deref() == Some("AXTabGroup")
-            && native_tab_count(child) == Some(1)
-            && ax_frame(child).is_some_and(|frame| {
-                frame.y >= window.frame.y && frame.y + frame.height <= window.frame.y + height + 1.0
-            })
-        {
-            continue;
-        }
-        if let Some(frame) = ax_frame(child) {
-            if frame.height > 1.0 && frame.width > 1.0 {
-                if frame.y < window.frame.y + height - 1.0 {
-                    overlaps = true;
-                } else {
-                    content_below = true;
-                }
-            }
-        }
-    }
-    CFRelease(children);
-    for element in chrome {
-        CFRelease(element as CFTypeRef);
-    }
-    (content_below && !overlaps).then_some(height)
 }
 
 unsafe fn native_tab_count(element: AXUIElementRef) -> Option<isize> {
@@ -217,22 +117,17 @@ pub(crate) struct DecorationGeometry {
 pub(crate) fn geometry(
     owner: Frame,
     title_height: Option<f64>,
-    replacement: Option<f64>,
     border: f64,
     overlap: f64,
     floating: bool,
 ) -> DecorationGeometry {
     let title = title_height.map(|height| Frame {
         x: owner.x,
-        y: if replacement.is_some() {
-            owner.y
-        } else {
-            owner.y - height
-        },
+        y: owner.y - height,
         width: owner.width,
-        height: replacement.unwrap_or(height),
+        height,
     });
-    let above = if floating && replacement.is_none() {
+    let above = if floating {
         title_height.unwrap_or(0.0)
     } else {
         0.0
@@ -281,7 +176,6 @@ pub(crate) struct DecorationSpec {
     pub(crate) owner: ManagedWindow,
     pub(crate) floating: bool,
     pub(crate) tabs: Vec<WindowKey>,
-    pub(crate) replacement: Option<f64>,
     pub(crate) focused: bool,
 }
 
@@ -448,8 +342,9 @@ impl Decorations {
                 }
             }
             let border = config.decorations.border_width();
-            let title_height = if (spec.floating && config.decorations.floating_titlebar)
-                || (!spec.floating && spec.replacement.is_some())
+            let title_height = if spec.floating
+                && !spec.owner.decoration_only
+                && config.decorations.floating_titlebar
             {
                 Some(config.decorations.title_height())
             } else {
@@ -458,7 +353,6 @@ impl Decorations {
             let bounds = geometry(
                 spec.owner.frame,
                 title_height,
-                spec.replacement,
                 border,
                 config.decorations.border_overlap(),
                 spec.floating,
@@ -479,8 +373,8 @@ impl Decorations {
                     owner_id,
                     key.pid,
                     spec.floating,
-                    if spec.replacement.is_some() {
-                        "native replacement"
+                    if spec.owner.decoration_only {
+                        "border only"
                     } else {
                         "external"
                     }
@@ -1232,10 +1126,9 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
         owner: owner.clone(),
         floating: true,
         tabs: vec![owner.key()],
-        replacement: None,
         focused: true,
     };
-    let bounds = geometry(owner.frame, Some(22.0), None, 2.0, 0.0, true);
+    let bounds = geometry(owner.frame, Some(22.0), 2.0, 0.0, true);
     let mut decoration = WindowDecoration::new(1, &spec, bounds);
     let supports_ordering: cocoa::base::BOOL =
         msg_send![decoration.panel, respondsToSelector: sel!(orderWindow:relativeTo:)];
@@ -1271,7 +1164,7 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
         if !decoration.follow_owner(frame) {
             return Err("hidden companion did not accept a changed owner frame".into());
         }
-        let expected = geometry(frame, Some(22.0), None, 2.0, 0.0, true);
+        let expected = geometry(frame, Some(22.0), 2.0, 0.0, true);
         for (panel, frame) in [
             (decoration.ring, expected.outer),
             (decoration.panel, expected.title.unwrap()),
@@ -1360,10 +1253,9 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
         tabs: vec![owner.key()],
         owner,
         floating: true,
-        replacement: None,
         focused: true,
     };
-    let bounds = geometry(base, Some(22.0), None, 2.0, 0.0, true);
+    let bounds = geometry(base, Some(22.0), 2.0, 0.0, true);
     let mut decoration = WindowDecoration::new(1, &spec, bounds);
     decoration.update(&spec, bounds, 2.0, 0, false);
     // Off-display WindowServer movement is not reliably observable on this OS.
@@ -1446,8 +1338,9 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
     for (index, probe) in probes.iter().enumerate() {
         let level = match index {
             0 => 0_i64,
-            3 => 500,
-            4 | 5 => NS_I3_BAR_WINDOW_LEVEL,
+            3 => 101,
+            4 => NS_I3_STATUS_WINDOW_LEVEL,
+            5 => NS_I3_TAB_WINDOW_LEVEL,
             _ => NS_DECORATION_WINDOW_LEVEL,
         };
         let _: () = msg_send![probe.0, setLevel: level];
@@ -1498,7 +1391,7 @@ mod tests {
             width: 700.0,
             height: 450.0,
         };
-        let initial = geometry(old, Some(22.0), None, 2.0, 0.5, true);
+        let initial = geometry(old, Some(22.0), 2.0, 0.5, true);
         let followed = follow_geometry(initial, old, new);
         assert_eq!(followed.title.unwrap().y, new.y - 22.0);
         assert_eq!(followed.title.unwrap().width, 700.0);
@@ -1523,7 +1416,7 @@ mod tests {
             width: 600.0,
             height: 400.0,
         };
-        let bounds = geometry(owner, None, None, 2.0, 0.5, true);
+        let bounds = geometry(owner, None, 2.0, 0.5, true);
         assert_eq!(bounds.outer.x + 2.0, owner.x + 0.5);
         assert_eq!(bounds.outer.width, 603.0);
     }
@@ -1546,7 +1439,6 @@ mod tests {
         let initial = geometry(
             old,
             Some(22.0),
-            None,
             config.border_width(),
             config.border_overlap(),
             true,
@@ -1565,20 +1457,21 @@ mod tests {
         );
     }
     #[test]
-    fn replacement_does_not_add_an_external_caption_or_move_the_client() {
+    fn external_heading_stays_outside_native_chrome_and_border_only_has_no_heading() {
         let owner = Frame {
             x: 100.0,
             y: 200.0,
             width: 600.0,
             height: 400.0,
         };
-        let external = geometry(owner, Some(22.0), None, 2.0, 0.0, true);
-        let replaced = geometry(owner, Some(22.0), Some(28.0), 2.0, 0.0, true);
+        let external = geometry(owner, Some(22.0), 2.0, 0.0, true);
+        let dialog = geometry(owner, None, 2.0, 0.0, true);
+        assert_eq!(external.title.unwrap().y + 22.0, owner.y);
         assert_eq!(external.outer.y, 176.0);
         assert_eq!(external.outer.height, 426.0);
-        assert_eq!(replaced.outer.y, 198.0);
-        assert_eq!(replaced.outer.height, 404.0);
-        assert_eq!(replaced.title.unwrap().height, 28.0);
+        assert!(dialog.title.is_none());
+        assert_eq!(dialog.outer.y, 198.0);
+        assert_eq!(dialog.outer.height, 404.0);
     }
     #[test]
     fn clamp_reserves_caption_and_border_on_negative_origin_display() {
@@ -1622,8 +1515,7 @@ mod tests {
         assert!(!policy_for_identity(&config, Some("app.test"), "preferences").enabled);
         let document = policy_for_identity(&config, Some("app.test"), "document");
         assert!(document.enabled);
-        assert_eq!(document.native_height, Some(28.0));
-        assert_eq!(document.mode, TitlebarMode::Replace);
+        // Retired Design C rule keys deserialize but cannot cover native chrome.
     }
     #[test]
     fn tab_hit_testing_clamps_edges_to_stable_member_indices() {
