@@ -4,30 +4,64 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified deployment PID: 44187
+Current verified runtime: ee264483d83e20f133a14bf39bc63542343ae2f5
+Current verified deployment PID: 53516
 
 Validation:
 - just check: PASS (formatting, 115 tests, debug build, release build).
-- just render-smoke: PASS (offscreen rendering, direct server movement and
-  AppKit origin reconciliation using only the probe's own panels).
+- Renderer preflight: PASS (offscreen rendering, direct server movement,
+  AppKit origin reconciliation and independent tracking/ordering, using only
+  probe-owned panels; signed staging artifact verified before cutover).
 - just install: PASS (signed staging artifact, hidden renderer/selector preflight,
   atomic replacement, stable installed process path and startup survival check).
 - just smoke: PASS (signature, Accessibility, config/state parsing, AX inventory,
   offscreen title rendering, 32 move/resize steps on its own hidden companions,
   64 worker-thread server transactions checked against both panel positions,
-  return to the original AppKit cached position,
+  return to the original AppKit cached position, 16 moves and owner raises with
+  main blocked while the independent tracker follows and restores order,
   preference ownership, running process).
-- Live desktop snapshot: 1 display, 1 tiled owner, 4 floating owners.
+- Live desktop snapshot: 1 display, 2 tiled owners, 4 floating owners.
 - Native title replacement candidates in this snapshot: 0. Unified/custom chrome
   uses the external title fallback; no claim of universal native chrome removal.
-- Direct WindowServer bounds reads: 32/32 successful, mean 15.1 microseconds/read.
+- Direct WindowServer bounds reads: 32/32 successful, mean 42.4 microseconds/read.
   This measures the read call only, not end-to-end visual drag latency.
 - Configured corner radius 0.25 matches the durable ownership journal.
 - Explicit just stop in the previous pass restored the original corner preference
   and removed the ownership journal; the baseline preference was absent.
 - Startup recovery also restored an earlier interrupted deployment's journal.
 
-Latest QA follow-up implemented:
+Latest native-drag QA follow-up — ee26448:
+- The earlier rapid-drag pass was qualified by subsequent feedback. Under load,
+  native window dragging still jiggles and the owner rises above its border.
+  Dragging the painted/managed title is mostly fixed. These are distinct paths.
+- A dedicated user-interactive worker now samples fresh single-window server
+  metadata independently of main, up to 120 Hz while a button is held. Events
+  wake a single writer rather than applying potentially stale callback geometry.
+- Movement and owner-relative title/ring ordering commit together. Ordering is
+  reasserted throughout the gesture, including samples without translation.
+  The renderer still writes only its own registered companion IDs.
+- A registration revision rejects samples captured before panel replacement;
+  registry contention defers callbacks instead of applying stale AppKit frames.
+- New smoke: 16/16 moves and owner raises followed while the probe's main loop
+  was blocked. Both companions remained above its owner. Real native dragging
+  under load and stacking around other apps still require the user's visual QA.
+- Probe corrections: off-display movement of layer-backed panels was unreliable
+  in this pass. The 64-move probe now uses clear panels with hidden drawing,
+  no shadow and no input inside the display, and services AppKit presentation.
+  The separate main-blocked ordering probe uses three empty transparent panels.
+  CoreGraphics' on-screen list guarantees front-to-back order; its all-windows
+  list does not. Position checks allow 250 ms for settlement and are not a
+  visual latency benchmark.
+- On this host, the same signed diagnostic artifact failed direct movement
+  when launched from Application Support, but passed as a temporary copy.
+  just install and just smoke now run byte-identical, signature-verified copies
+  from isolated temporary directories. The actual installed service path,
+  signature and survival are checked separately. This observed context
+  sensitivity is unresolved; these probes do not prove foreign-window behavior
+  of the running service. The earlier preflight failures left it running.
+- Radius 0.25 and border overlap 0.0 retained; no user applications restarted.
+
+Earlier direct-transaction QA follow-up:
 - User reports slow movement essentially flawless; rapid dragging still opens
   gaps between owner and companions. Translation now uses a registry of only
   our panel IDs and relative offsets, independent of AppKit and the manager.
@@ -91,6 +125,8 @@ Backups:
   ~/Library/Application Support/i3osx/deployment-backups/20261022-203207-qa4
 - Installation/config/state/journal before direct companion transactions:
   ~/Library/Application Support/i3osx/deployment-backups/20261022-204700-qa5
+- Installation/config/state/journal before independent native-drag tracking:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-211200-qa6
 
 Installation hardening during this work:
 - Replaced the stale default signing-certificate hash with the available matching
@@ -99,18 +135,21 @@ Installation hardening during this work:
 - Corrected the Objective-C owner-ordering selector and added a preflight selector
   check. The startup exception in older log history preceded the verified build.
 
-User visual QA confirmed — build b6eaa80, 2026-10-22:
+Earlier user visual QA — build b6eaa80, 2026-10-22:
 - Slow movement was already essentially flawless before this build.
 - After direct companion transactions, the user reports rapid-drag jiggling is
-  gone. Rapid translation passes the user's visual QA on this live desktop.
+  gone. Later feedback reopened native dragging under load and border stacking;
+  the initial pass is not blanket acceptance of the latest build.
 
 Other user QA pending:
+- Native window dragging under load versus managed-title dragging, plus
+  preservation of the border/title above a raised owner on build ee26448.
 - Visual corner result after reopening apps; app/OS masks can differ.
 - Overlapping-app stacking, native toolbar usability,
   floating tab grouping, minimize/restore, Spaces/fullscreen and display changes.
 - No clicks, simulated drags of user windows, app restarts, or screenshots were
-  used for smoke QA. Movement probes operate only on their own panels, either
-  hidden or ordered far outside all display bounds.
+  used for smoke QA. Movement probes operate only on their own invisible panels:
+  offscreen bitmap/hidden geometry plus empty or drawing-hidden clear surfaces.
   The user is testing the live desktop while the Mac remains in use.
 
 See window-decorations-qa.md for configuration, shortcuts and platform limits.
