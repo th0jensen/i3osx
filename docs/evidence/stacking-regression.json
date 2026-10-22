@@ -1,0 +1,92 @@
+{
+  "date": "2026-10-22",
+  "host": "macOS 27.2 (26B118), arm64",
+  "verified_runtime": "99070cf1720b924bf8df3cd3dc07bd064def9e32",
+  "validation": "117 tests and both builds passed; signed install and installed smoke results recorded in deployment-smoke.txt. 64 paired moves, 16 fixed-layer hierarchy cases, inactive culling and isolated overview hide/pause/restore passed.",
+  "scope": "Invisible probe-owned AppKit windows/panels only; no user-window focus, click or movement automation.",
+  "baseline": {
+    "implementation": "ee26448 with a strengthened probe, before level/sublevel matching was added",
+    "command": "just render-smoke",
+    "result": "FAIL at transition 1",
+    "trigger": "Promote test owner from sublevel 0 to 17, keeping level 0, then raise it.",
+    "geometry": "Both companion positions matched the expected owner-relative geometry.",
+    "front_to_back_ranks": {
+      "ring": 7,
+      "title": 6,
+      "owner": 2
+    },
+    "observed_error": "independent tracking/order did not settle at step 1: position=Ok(()) observed=Some(Frame { x: 14.0, y: 52.0, width: 30.0, height: 30.0 }) owner=Some(Frame { x: 14.0, y: 52.0, width: 30.0, height: 30.0 }) ranks=[Some(7), Some(6), Some(2)]"
+  },
+  "strengthened_probe": {
+    "transitions": 16,
+    "modes": {
+      "inline_native_notification": 8,
+      "idle_ignoring_real_user_input": 8
+    },
+    "owner_levels": [
+      0,
+      3,
+      8,
+      500
+    ],
+    "owner_sublevels": [
+      0,
+      17
+    ],
+    "includes": [
+      "movement",
+      "stationary raises",
+      "promotion",
+      "demotion",
+      "idle repair without callbacks"
+    ],
+    "checks": [
+      "both actual companion positions within 0.51 points",
+      "both companions above owner and second client in the on-screen CoreGraphics list",
+      "both companion levels 501 and sublevels 0",
+      "both status/tab probes above both companions"
+    ],
+    "main_run_loop": "blocked throughout the 16 transitions",
+    "settlement_deadline_ms": 250,
+    "second_client_level": 500,
+    "decoration_level": 501,
+    "status_and_tab_levels": 502,
+    "inactive_transition": "Both clients become level 0/sublevel 17 with the other client covering the owner. Deactivation must place other client > ring > title > owner, with matching owner strata, before sampling remains stopped."
+  },
+  "culling_and_overview_probe": {
+    "inactive": "Deactivate the registered owner, send movement/order callbacks, and confirm the production sampler count stays unchanged; reactivation must resume sampling.",
+    "mission_control": "Toggle only the isolated probe process's presentation state, without opening real Mission Control. Confirm both companions leave the on-screen list, sampling stops despite callbacks, and exit restores relative order.",
+    "scope": "The sixteen active hierarchy cases and sampler suppression checks block main. The separate inactive demotion allows AppKit presentation to settle. Real Dock/WindowServer delivery and overview animation remain user QA."
+  },
+  "limitations": [
+    "A reproduced mechanism on owned panels is not direct evidence of every foreign application's activation behavior.",
+    "The signed diagnostic-copy execution-context limitation from the previous pass remains recorded in deployment-smoke.txt.",
+    "Visual acceptance of the new running service remains user-led, including native drag under load, focus, content interaction, and overlap with other applications."
+  ],
+  "previous_fix": {
+    "source": "../../src/companion_motion.rs",
+    "behavior": "Read owner level from single-window CoreGraphics metadata and sublevel through the exported SLSGetWindowSubLevel. Set both companion levels and sublevels to exactly match the owner before applying relative order in the paired movement transaction.",
+    "focus_without_movement": "Repair ordering periodically at idle, independently of main and notifications; coalesce immediate self-generated order callbacks.",
+    "primary_reference": "https://github.com/FelixKratz/JankyBorders/blob/main/src/border.c#L178-L223",
+    "query_choice": "The exported getter returned 0, 17, 0 after controlled test-owner promotions on this host. An experimental hard-coded macOS-26 MIG request returned MIG_BAD_ID (-303) here and was discarded. No raw Mach query helper or fixed message IDs are shipped.",
+    "runtime": "f1d0ba8a43463d32bfd1bc6ba51c0be552b37a31",
+    "status": "Replaced for active chrome by the user’s high-layer request; owner-relative strata remain the inactive policy after the final clarification."
+  },
+  "fix": {
+    "source": "../../src/companion_motion.rs",
+    "behavior": "Active decoration 501 above application/drag windows; i3 status/tab bars 502, tab input guards 503. Deactivation restores the owner’s exact level/sublevel and places companions immediately above it, then pauses tracking. The resting stack is cached across inactive title redraws and invalidated on hide/destruction.",
+    "native_drag": "Native move callbacks sample and update inline, serialized across the whole sample/write with the independent fallback worker to avoid stale rewinds. Inactive owners are still excluded.",
+    "reason": "The user requested a high chrome band, then clarified that inactive chrome should remain directly above its respective owner.",
+    "resting_transition": "Reconcile the owned NSPanel AppKit levels on main, commit owner level/sublevel synchronously, then order the panels relative through AppKit. Cache across inactive title redraws and invalidate on hide/destruction. Native translation remains AppKit-free."
+  },
+  "pointer_focus_regression": {
+    "trigger": "Click an inactive native window and immediately drag it; inactive colors remained until release, then the previous window flashed.",
+    "cause": "Sampling used the pointer owner; style used cached native focus. Release immediately reactivated stale pre-drag focus.",
+    "fix": "Immediate cached border/title repaint on pointer-down, interaction-derived style in specs, retain presentation through release until fresh native focus, reject background-app focus notifications, always schedule release reconciliation.",
+    "checks": [
+      "state regression: pointer gesture and mouse-up ignore stale cached focus until native confirmation",
+      "hidden real-layer RGB and title-state check across inactive, interaction, release/stale paint, native-confirmed phases"
+    ],
+    "acceptance": "Live visual QA remains user-led."
+  }
+}

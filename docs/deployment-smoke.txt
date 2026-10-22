@@ -4,11 +4,11 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified runtime: ee264483d83e20f133a14bf39bc63542343ae2f5
-Current verified deployment PID: 53516
+Current verified runtime: 99070cf1720b924bf8df3cd3dc07bd064def9e32
+Current verified deployment PID: 67556
 
 Validation:
-- just check: PASS (formatting, 115 tests, debug build, release build).
+- just check: PASS (formatting, 117 tests, debug build, release build).
 - Renderer preflight: PASS (offscreen rendering, direct server movement,
   AppKit origin reconciliation and independent tracking/ordering, using only
   probe-owned panels; signed staging artifact verified before cutover).
@@ -18,19 +18,96 @@ Validation:
   offscreen title rendering, 32 move/resize steps on its own hidden companions,
   64 worker-thread server transactions checked against both panel positions,
   return to the original AppKit cached position, 16 moves and owner raises with
-  main blocked while the independent tracker follows and restores order,
+  main blocked while inline notifications and the idle tracker restore hierarchy,
+  inactive demotion with AppKit settlement, hidden pointer-focus color handoff,
   preference ownership, running process).
-- Live desktop snapshot: 1 display, 2 tiled owners, 4 floating owners.
+- Live desktop snapshot: 1 display, 0 tiled owners, 4 floating owners.
 - Native title replacement candidates in this snapshot: 0. Unified/custom chrome
   uses the external title fallback; no claim of universal native chrome removal.
-- Direct WindowServer bounds reads: 32/32 successful, mean 42.4 microseconds/read.
+- Direct WindowServer bounds reads: 32/32 successful, mean 75.7 microseconds/read.
   This measures the read call only, not end-to-end visual drag latency.
 - Configured corner radius 0.25 matches the durable ownership journal.
 - Explicit just stop in the previous pass restored the original corner preference
   and removed the ownership journal; the baseline preference was absent.
 - Startup recovery also restored an earlier interrupted deployment's journal.
 
-Latest native-drag QA follow-up — ee26448:
+Latest active/inactive layering and pointer-focus pass — 99070cf:
+- The user requested high chrome, then clarified inactive decorations must sit
+  directly above their own window. Active chrome is 501, above macOS dragging
+  level 500; i3 status/tab bars are 502 and tab input guards 503. Deactivation
+  restores exact owner level/sublevel and relative order, then tracking stops.
+- Inactive level demotion needs AppKit cache/order reconciliation on main.
+  A synchronous native demotion plus AppKit relative ordering passes once main
+  presentation settles. It is cached across title redraws and invalidated on
+  hide/destruction. No AppKit work was added to ordinary native translation.
+- Six invisible panels/windows exercise 16 transitions: owner levels 0/3/8/500,
+  sublevels 0/17, a second client at drag level 500, and status/tab probes at 502.
+  Eight cases call inline native movement handling; eight use idle fallback.
+  Main is blocked for all sixteen. Active companions must be above both clients
+  and below both bars. The separate inactive transition allows AppKit to settle
+  and requires covering client > ring > title > owner at level 0/sublevel 17.
+- Native move callbacks now sample/update inline under the same complete-read-
+  and-write mutex as the fallback worker, removing a scheduling hop and avoiding
+  an older sampled frame rewinding a newer inline update. Only one owner tracks.
+- Latest QA found click-and-immediate-drag kept inactive colors until release,
+  then flashed the old owner. Tracking and style had separate focus sources;
+  release replayed cached pre-drag focus. Mouse-down now repaints cached layer
+  and title focus immediately; all subsequent specs use the interaction owner.
+  Release retains it until a fresh native focus read. Background-application AX
+  focus notifications are rejected. A release always schedules reconciliation.
+- The state regression and a four-phase hidden-render check pass: inactive,
+  pointer-focused, release with stale cached paint (still focused), fresh native
+  confirmation. The latter checks actual border RGB and title focus state.
+- just check: PASS (117 tests, formatting, debug/release builds).
+  just render-smoke, signed install preflight, just install and just smoke: PASS.
+  Running installed PID 67556; Dock overview notifications registered=4/4.
+  Inventory: 1 display, 0 tiled, 4 floating, 0 replacement candidates.
+  Direct bounds: 32/32; mean 75.7 microseconds/read, read-call timing only.
+- Mission Control hide/pause/restore and inactive culling probes still pass.
+  Real overview transitions, live click/drag visual acceptance and GPU impact
+  remain user-led. Diagnostic-copy execution-context limits below still apply.
+- Radius 0.25, overlap 0.0 retained; no user applications restarted.
+- Backup before layering:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-221550-qa8-layer-motion
+  Backup before pointer-focus fix:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-222802-qa10-pointer-focus
+
+Previous stacking, culling and Mission Control pass — f1d0ba8:
+- User reports the owner still rises above border/title on drag, focus or content
+  interaction. The old probe only raised an owner within unchanged strata.
+- Strengthening it to promote sublevel 0 -> 17 reproduced the failure with correct
+  geometry: owner front-to-back rank 2; title 6; ring 7. Relative order alone
+  could not cross the owner's promoted sublevel.
+- Both companions now copy the exact owner level and sublevel before relative
+  ordering, in the same transaction as movement. No fixed always-on-top level.
+- Sixteen transitions pass with main blocked: level 0/1, sublevel 0/17, promotions,
+  demotions, stationary raises, eight gesture cases and eight idle cases. Checks
+  require exact strata equality as well as geometry and both companions above
+  the owner. The 64-pair movement/handoff probe now includes stack matching too.
+- Inactive floaters are culled from geometry/stack sampling. Pointer/focus
+  activation resynchronizes one owner; gesture ownership survives delayed focus.
+  Inactive titles and lifecycle monitoring remain active. Their frames stay at
+  the last rendered geometry until activation. No inactive-group AX frame churn.
+- Mission Control entry hides registered surfaces immediately through the server
+  and pauses the worker. Main hides AppKit chrome/tab panels and cancels pending
+  decoration geometry; overview exit reconciles and restores retained state.
+  Installed Dock AX notifications registered=4/4; early server event 1204 is
+  subscribed. All overview input/animation acceptance remains user-led.
+- Isolated smoke confirms zero sampler-count growth while inactive and during
+  simulated overview state, no callback-driven resurrection, and resume/restore.
+  It does not open the user's Mission Control or measure GPU usage.
+- just check: PASS, 117 tests and both builds. just render-smoke, signed install
+  preflight, just install and just smoke: PASS. Service PID 62480 survives.
+- Probe anchor backing and bounded AppKit handoff settlement were hardened.
+  Standalone rendering now uses the same isolated-copy execution as preflight.
+  Existing execution-context limitations remain; no foreign-app visual pass is
+  claimed by these owned-panel correctness checks.
+- Settings retained: radius 0.25, overlap 0.0. No user applications restarted.
+- Retained mechanism and probe scope: evidence/stacking-regression.json.
+- Backup before this pass:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-215555-qa7-stacking
+
+Earlier native-drag QA follow-up — ee26448:
 - The earlier rapid-drag pass was qualified by subsequent feedback. Under load,
   native window dragging still jiggles and the owner rises above its border.
   Dragging the painted/managed title is mostly fixed. These are distinct paths.
@@ -143,7 +220,9 @@ Earlier user visual QA — build b6eaa80, 2026-10-22:
 
 Other user QA pending:
 - Native window dragging under load versus managed-title dragging, plus
-  preservation of the border/title above a raised owner on build ee26448.
+  active high chrome and inactive owner-relative chrome on build 99070cf,
+  click-and-immediate-drag focus colors and no old-owner flash on release,
+  plus Mission Control hide/restore and inactive title updates.
 - Visual corner result after reopening apps; app/OS masks can differ.
 - Overlapping-app stacking, native toolbar usability,
   floating tab grouping, minimize/restore, Spaces/fullscreen and display changes.
