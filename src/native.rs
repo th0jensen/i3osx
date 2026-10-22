@@ -1312,6 +1312,12 @@ pub(crate) unsafe fn running_application_pids() -> HashSet<pid_t> {
     pids
 }
 
+pub(crate) unsafe fn frontmost_application_pid() -> Option<pid_t> {
+    let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
+    let app: id = msg_send![workspace, frontmostApplication];
+    (app != nil).then(|| msg_send![app, processIdentifier])
+}
+
 pub(crate) unsafe fn discover_frontmost_focus() -> Option<ManagedWindow> {
     let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
     let app: id = msg_send![workspace, frontmostApplication];

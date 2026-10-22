@@ -1255,6 +1255,9 @@ pub(crate) unsafe fn install_refresh_monitors() {
                 } else if external_drag_release == Some(false) {
                     start_external_drag_settlement_polling();
                 }
+                // Finish presentation-focus handoff from a fresh native read,
+                // including clicks which never became a managed drag.
+                schedule_refresh_next_run_loop();
             }
             NS_EVENT_TYPE_MOUSE_MOVED => schedule_menu_bar_recheck(),
             NS_EVENT_TYPE_RIGHT_MOUSE_UP => {

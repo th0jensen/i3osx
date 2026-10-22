@@ -7,7 +7,7 @@ use cocoa::foundation::NSPoint;
 use core_foundation::base::{CFRelease, CFTypeRef};
 use libc::c_void;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -68,8 +68,8 @@ static WAKE: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
 // 0: real input; 1: probe gesture; 2: probe idle (ignore real user input).
 static PROBE_MODE: AtomicU8 = AtomicU8::new(0);
 static ACTIVE_OWNER: AtomicU32 = AtomicU32::new(0);
-static FOCUSED_OWNER: AtomicU32 = AtomicU32::new(0);
 static INTERACTION_OWNER: AtomicU32 = AtomicU32::new(u32::MAX);
+static AWAITING_NATIVE_FOCUS: AtomicBool = AtomicBool::new(false);
 static PROBE_SAMPLES: AtomicU64 = AtomicU64::new(0);
 static SAMPLE_WRITER: Mutex<()> = Mutex::new(());
 // Retained across AppKit registration handoffs, so inactive title redraws do
@@ -78,20 +78,34 @@ static RESTING_STACKS: LazyLock<Mutex<HashMap<u32, Stack>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
 pub(crate) fn focus(owner: Option<u32>) {
-    FOCUSED_OWNER.store(owner.unwrap_or(0), Ordering::Release);
+    if INTERACTION_OWNER.load(Ordering::Acquire) == u32::MAX
+        && !AWAITING_NATIVE_FOCUS.load(Ordering::Acquire)
+    {
+        activate(owner);
+    }
+}
+
+/// A fresh native focus read may finish the mouse-up handoff. Cached decoration
+/// specs and delayed background-app notifications must not revive old focus.
+pub(crate) fn confirm_native_focus(owner: Option<u32>) {
+    AWAITING_NATIVE_FOCUS.store(false, Ordering::Release);
     if INTERACTION_OWNER.load(Ordering::Acquire) == u32::MAX {
         activate(owner);
     }
 }
 
 pub(crate) fn interact(owner: Option<u32>) {
+    AWAITING_NATIVE_FOCUS.store(false, Ordering::Release);
     INTERACTION_OWNER.store(owner.unwrap_or(0), Ordering::Release);
     activate(owner);
 }
 
 pub(crate) fn release_interaction() {
-    INTERACTION_OWNER.store(u32::MAX, Ordering::Release);
-    activate(Some(FOCUSED_OWNER.load(Ordering::Acquire)));
+    if INTERACTION_OWNER.swap(u32::MAX, Ordering::AcqRel) != u32::MAX {
+        // Keep the interacted owner's style and high layer until a new native
+        // read confirms the post-gesture focus. Never replay pre-drag focus.
+        AWAITING_NATIVE_FOCUS.store(true, Ordering::Release);
+    }
 }
 
 pub(crate) fn activate(owner: Option<u32>) {
@@ -929,13 +943,19 @@ unsafe fn server_state(window: u32) -> Option<(Frame, i32)> {
 mod tests {
     use super::*;
     #[test]
-    fn delayed_focus_cannot_steal_an_active_pointer_gesture() {
-        focus(Some(7));
+    fn pointer_focus_survives_drag_and_mouse_up_until_fresh_native_confirmation() {
+        confirm_native_focus(Some(7));
         interact(Some(9));
         focus(Some(10));
         assert!(is_active(9));
         assert!(!is_active(10));
         release_interaction();
+        assert!(is_active(9));
+        focus(Some(7)); // queued paint with the old cached native focus
+        assert!(is_active(9));
+        release_interaction(); // a second release timer must not reset it
+        assert!(is_active(9));
+        confirm_native_focus(Some(10));
         assert!(is_active(10));
         focus(None);
         assert!(!is_active(10));

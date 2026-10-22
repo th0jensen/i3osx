@@ -287,6 +287,7 @@ impl WindowManager {
                 .and_then(|w| w.window_id)
         });
         crate::companion_motion::interact(owner);
+        self.decorations.borrow_mut().sync_focus();
     }
 
     pub(crate) unsafe fn refresh_decorations_passive(&self) {
@@ -419,7 +420,10 @@ impl WindowManager {
                 }
                 let mut owner = window.clone();
                 let focused = self.native_focused.as_ref() == Some(&key);
-                if focused {
+                if window
+                    .window_id
+                    .is_some_and(crate::companion_motion::is_active)
+                {
                     owner.frame = owner
                         .window_id
                         .and_then(|id| crate::window_events::live_bounds(id))
@@ -779,6 +783,9 @@ impl WindowManager {
         self.remember_space_splits(&previous_signature);
         let ax_focus = discover_frontmost_focus();
         self.native_focused = ax_focus.as_ref().map(ManagedWindow::key);
+        crate::companion_motion::confirm_native_focus(
+            ax_focus.as_ref().and_then(|window| window.window_id),
+        );
         let focused_fullscreen = ax_focus
             .as_ref()
             .is_some_and(|window| ax_bool(window.element, "AXFullScreen").unwrap_or(false));
@@ -1256,6 +1263,11 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn handle_focus_changed(&mut self, application: AXUIElementRef) -> bool {
+        let mut pid = 0;
+        if AXUIElementGetPid(application, &mut pid) != 0 || frontmost_application_pid() != Some(pid)
+        {
+            return false;
+        }
         let mut value: CFTypeRef = ptr::null();
         if AXUIElementCopyAttributeValue(application, ax_string("AXFocusedWindow"), &mut value) != 0
             || value.is_null()
@@ -1274,10 +1286,12 @@ impl WindowManager {
 
         let Some(focused) = focused else {
             self.native_focused = None;
+            crate::companion_motion::confirm_native_focus(None);
             self.refresh_decorations();
             return false;
         };
         self.native_focused = Some(focused.key());
+        crate::companion_motion::confirm_native_focus(focused.window_id);
         if self
             .floating_inventory
             .iter()

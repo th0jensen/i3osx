@@ -316,6 +316,41 @@ pub(crate) struct Decorations {
 }
 
 impl Decorations {
+    /// Immediate mouse-down feedback from cached surfaces, without discovery,
+    /// geometry writes, registration handoff or a trip through native AX focus.
+    pub(crate) unsafe fn sync_focus(&mut self) {
+        let changed = self.windows.iter().any(|(key, d)| {
+            d.state.focused
+                != key
+                    .window_id
+                    .is_some_and(crate::companion_motion::is_active)
+        });
+        if !changed || crate::mission_control::active() {
+            return;
+        }
+        let _updates = CompanionFrameUpdate::new();
+        for (key, decoration) in &mut self.windows {
+            let focused = key
+                .window_id
+                .is_some_and(crate::companion_motion::is_active);
+            if decoration.state.focused == focused {
+                continue;
+            }
+            decoration.state.focused = focused;
+            let layer: id = msg_send![decoration.ring_view, layer];
+            let color: id = msg_send![
+                if focused {
+                    i3_focused_border()
+                } else {
+                    i3_unfocused_border()
+                },
+                CGColor
+            ];
+            let _: () = msg_send![layer, setBorderColor: color];
+            let _: () = msg_send![decoration.view, setNeedsDisplay: YES];
+            let _: () = msg_send![decoration.view, displayIfNeeded];
+        }
+    }
     pub(crate) unsafe fn track_frame(&mut self, owner_id: u32, frame: Frame) {
         if crate::mission_control::active() || !crate::companion_motion::is_active(owner_id) {
             return;
@@ -401,6 +436,7 @@ impl Decorations {
             let Some(owner_id) = spec.owner.window_id else {
                 continue;
             };
+            spec.focused = crate::companion_motion::is_active(owner_id);
             if self.leaving.contains_key(&owner_id) {
                 continue;
             }
@@ -1253,6 +1289,55 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
             {
                 return Err("hidden companion move/resize geometry diverged".into());
             }
+        }
+    }
+    // Replay click -> drag -> release -> stale cached paint -> fresh native
+    // confirmation against the actual hidden layer, without native input/focus.
+    let mut key = owner.key();
+    key.window_id = Some(u32::MAX - 20);
+    let mut decorations = Decorations::default();
+    decorations.windows.insert(key.clone(), decoration);
+    crate::companion_motion::confirm_native_focus(None);
+    for phase in 0..4 {
+        match phase {
+            1 => crate::companion_motion::interact(key.window_id),
+            2 => {
+                crate::companion_motion::release_interaction();
+                crate::companion_motion::focus(None);
+            }
+            3 => crate::companion_motion::confirm_native_focus(None),
+            _ => {}
+        }
+        decorations.sync_focus();
+        let decoration = &decorations.windows[&key];
+        let focused = matches!(phase, 1 | 2);
+        let expected = if focused {
+            i3_focused_border()
+        } else {
+            i3_unfocused_border()
+        };
+        let layer: id = msg_send![decoration.ring_view, layer];
+        let cg_color: id = msg_send![layer, borderColor];
+        let actual: id = msg_send![class!(NSColor), colorWithCGColor: cg_color];
+        let actual_rgb: [f64; 3] = [
+            msg_send![actual, redComponent],
+            msg_send![actual, greenComponent],
+            msg_send![actual, blueComponent],
+        ];
+        let expected_rgb: [f64; 3] = [
+            msg_send![expected, redComponent],
+            msg_send![expected, greenComponent],
+            msg_send![expected, blueComponent],
+        ];
+        if decoration.state.focused != focused
+            || actual_rgb
+                .into_iter()
+                .zip(expected_rgb)
+                .any(|(a, b)| (a - b).abs() > 0.01)
+        {
+            return Err(format!(
+                "hidden pointer-focus style diverged at phase {phase}"
+            ));
         }
     }
     Ok(())
