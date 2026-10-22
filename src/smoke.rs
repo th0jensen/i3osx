@@ -39,7 +39,7 @@ pub(crate) unsafe fn run() -> Result<(), String> {
         })
         .count();
     println!(
-        "smoke: accessibility=granted displays={} tiled={} floating={} native-title-replacements={} offscreen-title=rendered hidden-companion-geometry=passed transparent-server-transactions=64/64 independent-moves-and-owner-raises=16/16 main-loop=blocked",
+        "smoke: accessibility=granted displays={} tiled={} floating={} native-title-replacements={} offscreen-title=rendered hidden-companion-geometry=passed transparent-server-transactions=64/64 independent-stack-transitions=16/16 active=8 idle=8 main-loop=blocked inactive-culling=passed mission-control-hide-pause-restore=passed",
         screens.len(),
         tiled.len(),
         floating.len(),

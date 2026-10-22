@@ -1079,6 +1079,8 @@ unsafe fn schedule_app_observer_attach(pid: pid_t, attempt: usize) {
 }
 
 pub(crate) unsafe fn install_refresh_monitors() {
+    crate::window_events::observe_session();
+    crate::mission_control::install();
     let workspace: id = msg_send![class!(NSWorkspace), sharedWorkspace];
     let workspace_center: id = msg_send![workspace, notificationCenter];
     let refresh_block = ConcreteBlock::new(|_: id| unsafe {
@@ -1192,6 +1194,7 @@ pub(crate) unsafe fn install_refresh_monitors() {
         | NS_EVENT_MASK_LEFT_MOUSE_UP
         | NS_EVENT_MASK_LEFT_MOUSE_DRAGGED
         | NS_EVENT_MASK_RIGHT_MOUSE_DOWN
+        | NS_EVENT_MASK_RIGHT_MOUSE_UP
         | NS_EVENT_MASK_MOUSE_MOVED;
     let event_block = ConcreteBlock::new(|event: id| unsafe {
         let event_type: u64 = msg_send![event, type];
@@ -1199,7 +1202,12 @@ pub(crate) unsafe fn install_refresh_monitors() {
             NS_EVENT_TYPE_LEFT_MOUSE_DOWN => {
                 let mut captured = false;
                 if let Some(cursor) = event_cursor_position_ax(event) {
-                    with_manager(|manager| captured = manager.begin_split_resize(cursor));
+                    with_manager(|manager| {
+                        manager.begin_decoration_interaction(cursor);
+                        if !crate::mission_control::active() {
+                            captured = manager.begin_split_resize(cursor);
+                        }
+                    });
                 }
                 if captured {
                     start_split_resize_polling();
@@ -1224,6 +1232,7 @@ pub(crate) unsafe fn install_refresh_monitors() {
                 }
             }
             NS_EVENT_TYPE_LEFT_MOUSE_UP => {
+                crate::companion_motion::release_interaction();
                 stop_split_resize_polling();
                 let mut external_drag_release = None;
                 let mut split_resize_ended = false;
@@ -1248,6 +1257,16 @@ pub(crate) unsafe fn install_refresh_monitors() {
                 }
             }
             NS_EVENT_TYPE_MOUSE_MOVED => schedule_menu_bar_recheck(),
+            NS_EVENT_TYPE_RIGHT_MOUSE_UP => {
+                crate::companion_motion::release_interaction();
+                schedule_refresh_next_run_loop();
+            }
+            NS_EVENT_TYPE_RIGHT_MOUSE_DOWN => {
+                if let Some(cursor) = event_cursor_position_ax(event) {
+                    with_manager(|manager| manager.begin_decoration_interaction(cursor));
+                }
+                schedule_refresh_next_run_loop();
+            }
             _ => schedule_refresh_next_run_loop(),
         }
     })
@@ -1261,6 +1280,15 @@ pub(crate) unsafe fn install_refresh_monitors() {
 }
 
 pub(crate) unsafe fn install_safety_refresh_timer() {
+    let mission_control = ConcreteBlock::new(|_: id| unsafe {
+        crate::mission_control::poll();
+    })
+    .copy();
+    let timer: id = msg_send![class!(NSTimer), timerWithTimeInterval: 0.1_f64 repeats: YES block: &*mission_control];
+    let run_loop: id = msg_send![class!(NSRunLoop), mainRunLoop];
+    let _: () =
+        msg_send![run_loop, addTimer: timer forMode: ax_string("kCFRunLoopCommonModes") as id];
+    Box::leak(Box::new(mission_control));
     // The launchd/just stop path uses SIGTERM. Restore preferences on main rather
     // than doing Foundation, IO, or locks inside an asynchronous signal handler.
     libc::signal(

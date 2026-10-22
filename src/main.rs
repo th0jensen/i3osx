@@ -11,6 +11,7 @@ mod decoration;
 mod events;
 mod layout;
 mod manager;
+mod mission_control;
 mod model;
 mod native;
 mod overlay;
@@ -57,7 +58,7 @@ fn main() {
             {
                 Ok(()) => {
                     println!(
-                        "smoke: offscreen title drawing, transparent server motion (64/64), main-blocked tracking/ordering (16/16) and owner-ordering selector verified"
+                        "smoke: offscreen title drawing, transparent server motion (64/64), main-blocked level/sublevel tracking (16/16; 8 active + 8 idle), inactive culling, Mission Control suppression/restoration and owner-ordering selector verified"
                     );
                     return;
                 }

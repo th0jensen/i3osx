@@ -75,12 +75,16 @@ unsafe fn api() -> Option<&'static API> {
         // No front-change subscription: our own companion ordering can itself emit
         // those events. AX/workspace focus notifications already cover activation.
         let mut success = true;
-        for event in [806,807,808,816,1326] {
+        for event in [806,807,808,816,1204,1326] {
             success &= (api.register)(notify,event,std::ptr::null_mut()) == 0;
         }
         eprintln!("i3osx: optional WindowServer decoration subscriptions registered={success}");
         Some(api)
     }).as_ref()
+}
+
+pub(crate) unsafe fn observe_session() {
+    let _ = api();
 }
 
 pub(crate) unsafe fn watch(ids: HashSet<u32>) {
@@ -99,6 +103,10 @@ pub(crate) unsafe fn watch(ids: HashSet<u32>) {
 }
 
 unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *mut c_void) {
+    if event == 1204 {
+        crate::mission_control::enter();
+        return;
+    }
     if data.is_null() || length < std::mem::size_of::<u32>() {
         return;
     }

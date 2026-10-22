@@ -20,7 +20,13 @@ build:
 
 # Exercise drawing and server movement using only this process's invisible panels.
 render-smoke: build
-    target/release/i3osx --render-smoke
+    #!/bin/sh
+    set -eu
+    probe_dir=$(mktemp -d)
+    trap 'rm -rf "$probe_dir"' EXIT HUP INT TERM
+    cp target/release/i3osx "$probe_dir/i3osx-render-probe"
+    cmp -s target/release/i3osx "$probe_dir/i3osx-render-probe"
+    "$probe_dir/i3osx-render-probe" --render-smoke
 
 # Run the regression suite.
 test:

@@ -317,10 +317,20 @@ pub(crate) struct Decorations {
 
 impl Decorations {
     pub(crate) unsafe fn track_frame(&mut self, owner_id: u32, frame: Frame) {
+        if crate::mission_control::active() || !crate::companion_motion::is_active(owner_id) {
+            return;
+        }
         if crate::companion_motion::follow(owner_id) {
             return;
         }
         for (key, decoration) in &mut self.windows {
+            if !key
+                .window_id
+                .is_some_and(crate::companion_motion::is_active)
+                || crate::mission_control::active()
+            {
+                continue;
+            }
             if key.window_id == Some(owner_id) {
                 decoration.follow_owner(
                     crate::companion_motion::sampled_frame(owner_id).unwrap_or(frame),
@@ -331,6 +341,13 @@ impl Decorations {
 
     pub(crate) unsafe fn track_live(&mut self) {
         for (key, decoration) in &mut self.windows {
+            if crate::mission_control::active()
+                || !key
+                    .window_id
+                    .is_some_and(crate::companion_motion::is_active)
+            {
+                continue;
+            }
             if key
                 .window_id
                 .is_some_and(|id| crate::companion_motion::follow(id))
@@ -347,8 +364,14 @@ impl Decorations {
     }
 
     pub(crate) unsafe fn reorder_owners(&mut self, owners: &[u32]) {
+        if crate::mission_control::active() {
+            return;
+        }
         for (key, decoration) in &mut self.windows {
-            if let Some(owner) = key.window_id.filter(|id| owners.contains(id)) {
+            if let Some(owner) = key
+                .window_id
+                .filter(|id| owners.contains(id) && crate::companion_motion::is_active(*id))
+            {
                 decoration.order_above(owner);
             }
         }
@@ -359,17 +382,34 @@ impl Decorations {
         config: &AppConfig,
         reorder: bool,
     ) {
+        if crate::mission_control::active() {
+            self.hide();
+            return;
+        }
         let specs: Vec<_> = specs.into_iter().filter(|s| s.floating).collect();
+        crate::companion_motion::focus(
+            specs
+                .iter()
+                .find(|s| s.focused)
+                .and_then(|s| s.owner.window_id),
+        );
         let keys: HashSet<_> = specs.iter().map(|s| s.owner.key()).collect();
         self.windows.retain(|key, _| keys.contains(key));
         self.leaving
             .retain(|_, until| *until > std::time::Instant::now());
-        for spec in specs {
+        for mut spec in specs {
             let Some(owner_id) = spec.owner.window_id else {
                 continue;
             };
             if self.leaving.contains_key(&owner_id) {
                 continue;
+            }
+            if !spec.focused {
+                if let Some(existing) = self.windows.get(&spec.owner.key()) {
+                    spec.owner.frame = crate::companion_motion::rendered_frame(owner_id)
+                        .or(existing.pending_server_frame.get())
+                        .unwrap_or(existing.owner_frame);
+                }
             }
             let border = config.decorations.border_width();
             let title_height = if (spec.floating && config.decorations.floating_titlebar)
@@ -411,7 +451,13 @@ impl Decorations {
                 );
             }
             let decoration = self.windows.get_mut(&key).unwrap();
-            decoration.update(&spec, bounds, border, owner_id, reorder || created);
+            decoration.update(
+                &spec,
+                bounds,
+                border,
+                owner_id,
+                created || (reorder && spec.focused),
+            );
         }
     }
 
@@ -1196,6 +1242,20 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
     let _: () = msg_send![decoration.ring_view, setHidden: YES];
     let _: () = msg_send![decoration.view, setHidden: YES];
     let _: () = msg_send![decoration.panel, setIgnoresMouseEvents: YES];
+    struct ProbeOwner(id);
+    impl Drop for ProbeOwner {
+        fn drop(&mut self) {
+            unsafe {
+                let _: () = msg_send![self.0, orderOut: nil];
+                let _: () = msg_send![self.0, release];
+            }
+        }
+    }
+    let anchor = ProbeOwner(make_panel(true));
+    let anchor_view: id = msg_send![anchor.0, contentView];
+    let _: () = msg_send![anchor_view, setWantsLayer: YES];
+    let _: () = msg_send![anchor.0, setFrame: ns_rect_from_ax_frame(base) display: NO];
+    let _: () = msg_send![anchor.0, orderFront: nil];
     let _: () = msg_send![decoration.ring, orderFront: nil];
     let _: () = msg_send![decoration.panel, orderFront: nil];
     let app: id = msg_send![class!(NSApplication), sharedApplication];
@@ -1218,7 +1278,8 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
         dx: 0.0,
         dy: -22.0,
     };
-    let last = crate::companion_motion::smoke_pair(base, ring, title)?;
+    let anchor_id: i64 = msg_send![anchor.0, windowNumber];
+    let last = crate::companion_motion::smoke_pair(base, anchor_id as u32, ring, title)?;
     // Returning to the original cached frame must still move the actual server
     // windows back. This catches stale AppKit origins after direct translation.
     decoration.pending_server_frame.set(Some(last));
@@ -1227,15 +1288,13 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
     let _: () = msg_send![class!(CATransaction), flush];
     let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02_f64];
     let _: () = msg_send![run_loop, runUntilDate: until];
-    crate::companion_motion::smoke_position(base, ring, title)?;
-    struct ProbeOwner(id);
-    impl Drop for ProbeOwner {
-        fn drop(&mut self) {
-            unsafe {
-                let _: () = msg_send![self.0, orderOut: nil];
-                let _: () = msg_send![self.0, release];
-            }
+    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(250);
+    while crate::companion_motion::smoke_position(base, ring, title).is_err() {
+        if std::time::Instant::now() >= deadline {
+            return Err("AppKit handoff did not settle within 250 ms".into());
         }
+        let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.005_f64];
+        let _: () = msg_send![run_loop, runUntilDate: until];
     }
     // Empty clear panels have no visible pixels. Place them inside the display
     // solely to use CoreGraphics' documented front-to-back ordering query.

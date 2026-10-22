@@ -220,6 +220,9 @@ impl WindowManager {
         let mouse_down: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
         if mouse_down == 0 && self.decoration_drag.is_none() {
             for window in &mut self.floating_inventory {
+                if self.native_focused.as_ref() != Some(&window.key()) {
+                    continue;
+                }
                 let Some((policy, replacement)) = self.decoration_policies.get(&window.key())
                 else {
                     continue;
@@ -255,13 +258,48 @@ impl WindowManager {
         self.paint_decorations(true);
     }
 
+    pub(crate) unsafe fn mission_control_changed(&mut self) {
+        crate::companion_motion::release_interaction();
+        self.cancel_split_resize();
+        self.decoration_drag = None;
+        self.geometry_worker.cancel_pending();
+        self.hide_overlays();
+        if !crate::mission_control::active() {
+            crate::events::schedule_refresh_next_run_loop();
+        }
+    }
+
+    pub(crate) unsafe fn begin_decoration_interaction(&self, cursor: (f64, f64)) {
+        if crate::mission_control::active() {
+            return;
+        }
+        let hit = cg_window_snapshots().into_iter().find(|s| {
+            s.owner_pid != std::process::id() as i32
+                && cursor.0 >= s.frame.x
+                && cursor.0 < s.frame.x + s.frame.width
+                && cursor.1 >= s.frame.y
+                && cursor.1 < s.frame.y + s.frame.height
+        });
+        let owner = hit.and_then(|s| {
+            self.floating_inventory
+                .iter()
+                .find(|w| w.window_id == Some(s.window_id) && w.pid == s.owner_pid)
+                .and_then(|w| w.window_id)
+        });
+        crate::companion_motion::interact(owner);
+    }
+
     pub(crate) unsafe fn refresh_decorations_passive(&self) {
         self.paint_decorations(false);
     }
 
     pub(crate) unsafe fn poll_decorations(&mut self) {
+        if crate::mission_control::active() {
+            return;
+        }
         let buttons: u64 = objc::msg_send![objc::class!(NSEvent), pressedMouseButtons];
         if buttons == 0 && self.decoration_drag.take().is_some() {
+            crate::companion_motion::release_interaction();
             crate::events::schedule_refresh_next_run_loop();
         }
         if buttons != 0 {
@@ -272,14 +310,23 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn track_decoration_frames(&self) {
-        if self.paused || self.space_overlay_suppressed || self.fullscreen_overlay_suppressed {
+        if crate::mission_control::active()
+            || self.paused
+            || self.space_overlay_suppressed
+            || self.fullscreen_overlay_suppressed
+        {
             return;
         }
         self.decorations.borrow_mut().track_live();
     }
 
     pub(crate) unsafe fn track_decoration_owner(&self, owner: u32) {
-        if self.paused || self.space_overlay_suppressed || self.fullscreen_overlay_suppressed {
+        if !crate::companion_motion::is_active(owner)
+            || crate::mission_control::active()
+            || self.paused
+            || self.space_overlay_suppressed
+            || self.fullscreen_overlay_suppressed
+        {
             return;
         }
         if let Some(frame) = crate::window_events::live_bounds(owner) {
@@ -319,6 +366,7 @@ impl WindowManager {
 
     unsafe fn paint_decorations(&self, reorder: bool) {
         if self.paused
+            || crate::mission_control::active()
             || self.space_overlay_suppressed
             || self.fullscreen_overlay_suppressed
             || !self.config.decorations.enabled
@@ -370,16 +418,19 @@ impl WindowManager {
                     tabs = available.iter().map(|w| w.key()).collect();
                 }
                 let mut owner = window.clone();
-                owner.frame = owner
-                    .window_id
-                    .and_then(|id| crate::window_events::live_bounds(id))
-                    .unwrap_or(snapshot.frame);
+                let focused = self.native_focused.as_ref() == Some(&key);
+                if focused {
+                    owner.frame = owner
+                        .window_id
+                        .and_then(|id| crate::window_events::live_bounds(id))
+                        .unwrap_or(snapshot.frame);
+                }
                 specs.push(DecorationSpec {
                     owner,
                     floating,
                     tabs,
                     replacement: *replacement,
-                    focused: self.native_focused.as_ref() == Some(&key),
+                    focused,
                 });
             }
         }
@@ -423,6 +474,9 @@ impl WindowManager {
                 })
                 .unwrap_or(&available[0]);
             group.active = Some(active.key());
+            if native_active.is_none() {
+                continue;
+            }
             let active_frame = ax_frame(active.element).unwrap_or(active.frame);
             for member in &available {
                 if member.key() != active.key() && frame_needs_update(member.frame, active_frame) {
@@ -514,7 +568,11 @@ impl WindowManager {
         cursor: (f64, f64),
         resize: bool,
     ) {
-        if self.paused || self.space_overlay_suppressed || self.fullscreen_overlay_suppressed {
+        if crate::mission_control::active()
+            || self.paused
+            || self.space_overlay_suppressed
+            || self.fullscreen_overlay_suppressed
+        {
             return;
         }
         let target = self.decorations.borrow().target(token, tab);
@@ -531,6 +589,7 @@ impl WindowManager {
             return;
         };
         self.native_focused = Some(key.clone());
+        crate::companion_motion::interact(window.window_id);
         self.claim_native_focus(&window);
         for group in &mut self.floating_groups {
             if group.members.iter().any(|p| p.matches_runtime(&key)) {
@@ -579,6 +638,7 @@ impl WindowManager {
 
     pub(crate) fn end_decoration_drag(&mut self) {
         self.decoration_drag = None;
+        crate::companion_motion::release_interaction();
     }
 
     pub(crate) unsafe fn decoration_geometry_changed(&mut self, element: AXUIElementRef) -> bool {
@@ -587,6 +647,13 @@ impl WindowManager {
             .iter_mut()
             .find(|w| ax_elements_equal(w.element, element))
         {
+            if crate::mission_control::active()
+                || !window
+                    .window_id
+                    .is_some_and(crate::companion_motion::is_active)
+            {
+                return true;
+            }
             if let Some(frame) = window
                 .window_id
                 .and_then(|id| crate::window_events::live_bounds(id))
@@ -673,6 +740,10 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn refresh(&mut self) {
+        if crate::mission_control::active() {
+            self.hide_overlays();
+            return;
+        }
         let _pool = AutoreleasePoolGuard::new();
         if crate::events::take_screen_parameters_change_pending() {
             self.begin_screen_parameters_change();
@@ -2581,6 +2652,10 @@ impl WindowManager {
     }
 
     pub(crate) unsafe fn update_overlays(&self, screens: &[ScreenInfo], groups: &[Vec<usize>]) {
+        if crate::mission_control::active() {
+            self.hide_overlays();
+            return;
+        }
         self.refresh_decorations();
         for (screen_index, screen) in screens.iter().enumerate() {
             let Some(space_id) = current_space_id(screen.display_id) else {

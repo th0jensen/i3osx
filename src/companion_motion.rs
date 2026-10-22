@@ -1,25 +1,30 @@
 //! Translation-only WindowServer path. No AppKit objects or foreign writes here.
 //! The registry lock serializes moves against removal before a panel is destroyed.
 use crate::model::Frame;
-use crate::native::{SLSMainConnectionID, SLSOrderWindow};
+use crate::native::SLSMainConnectionID;
 use cocoa::foundation::NSPoint;
 use core_foundation::base::{CFRelease, CFTypeRef};
 use libc::c_void;
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Condvar, LazyLock, Mutex, OnceLock};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 type Create = unsafe extern "C" fn(i32) -> CFTypeRef;
 type Move = unsafe extern "C" fn(CFTypeRef, u32, NSPoint);
 type Commit = unsafe extern "C" fn(CFTypeRef, i32);
 type Order = unsafe extern "C" fn(CFTypeRef, u32, i32, u32);
+type SetLevel = unsafe extern "C" fn(CFTypeRef, u32, i32);
+type GetSublevel = unsafe extern "C" fn(i32, u32) -> i32;
 
 struct Api {
     create: Create,
     move_window: Move,
     commit: Commit,
     order: Order,
+    set_level: SetLevel,
+    set_sublevel: SetLevel,
+    get_sublevel: GetSublevel,
 }
 
 #[derive(Clone, Copy)]
@@ -27,6 +32,12 @@ pub(crate) struct Surface {
     pub(crate) id: u32,
     pub(crate) dx: f64,
     pub(crate) dy: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Stack {
+    level: i32,
+    sublevel: i32,
 }
 
 struct Motion {
@@ -38,13 +49,75 @@ struct Motion {
     border_visible: bool,
     order_dirty: bool,
     revision: u64,
+    stack: Option<Stack>,
+    ordered_at: Option<Instant>,
 }
 
 static WINDOWS: LazyLock<Mutex<HashMap<u32, Motion>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 static REVISION: AtomicU64 = AtomicU64::new(1);
 static WAKE: (Mutex<u64>, Condvar) = (Mutex::new(0), Condvar::new());
-static PROBE_ACTIVE: AtomicBool = AtomicBool::new(false);
+// 0: real input; 1: probe gesture; 2: probe idle (ignore real user input).
+static PROBE_MODE: AtomicU8 = AtomicU8::new(0);
+static ACTIVE_OWNER: AtomicU32 = AtomicU32::new(0);
+static FOCUSED_OWNER: AtomicU32 = AtomicU32::new(0);
+static INTERACTION_OWNER: AtomicU32 = AtomicU32::new(u32::MAX);
+static PROBE_SAMPLES: AtomicU64 = AtomicU64::new(0);
+
+pub(crate) fn focus(owner: Option<u32>) {
+    FOCUSED_OWNER.store(owner.unwrap_or(0), Ordering::Release);
+    if INTERACTION_OWNER.load(Ordering::Acquire) == u32::MAX {
+        activate(owner);
+    }
+}
+
+pub(crate) fn interact(owner: Option<u32>) {
+    INTERACTION_OWNER.store(owner.unwrap_or(0), Ordering::Release);
+    activate(owner);
+}
+
+pub(crate) fn release_interaction() {
+    INTERACTION_OWNER.store(u32::MAX, Ordering::Release);
+    activate(Some(FOCUSED_OWNER.load(Ordering::Acquire)));
+}
+
+pub(crate) fn activate(owner: Option<u32>) {
+    let owner = owner.unwrap_or(0);
+    if ACTIVE_OWNER.swap(owner, Ordering::AcqRel) != owner {
+        if let Some(motion) = WINDOWS.lock().unwrap().get_mut(&owner) {
+            motion.order_dirty = true;
+        }
+        wake();
+    }
+}
+
+pub(crate) fn is_active(owner: u32) -> bool {
+    owner != 0 && ACTIVE_OWNER.load(Ordering::Acquire) == owner
+}
+
+pub(crate) unsafe fn mission_control_changed(hidden: bool) {
+    let mut windows = WINDOWS.lock().unwrap();
+    if hidden {
+        if let Some(api) = api() {
+            let tx = (api.create)(SLSMainConnectionID());
+            if !tx.is_null() {
+                for motion in windows.values() {
+                    for s in Some(motion.ring).into_iter().chain(motion.title) {
+                        (api.order)(tx, s.id, 0, 0);
+                    }
+                }
+                (api.commit)(tx, 0);
+                CFRelease(tx);
+            }
+        }
+    } else {
+        for motion in windows.values_mut() {
+            motion.order_dirty = true;
+        }
+    }
+    drop(windows);
+    wake();
+}
 
 #[link(name = "CoreGraphics", kind = "framework")]
 unsafe extern "C" {
@@ -72,25 +145,42 @@ fn start_worker() {
                 }
                 let mut last_generation = 0;
                 let mut was_active = false;
+                let mut last_idle_check = Instant::now();
                 loop {
                     let generation = *WAKE.0.lock().unwrap();
+                    if crate::mission_control::active() {
+                        let guard = WAKE.0.lock().unwrap();
+                        if *guard == generation {
+                            drop(WAKE.1.wait(guard).unwrap());
+                        }
+                        continue;
+                    }
                     let entries: Vec<_> = WINDOWS
                         .lock()
                         .unwrap()
                         .iter()
+                        .filter(|(id, _)| is_active(**id))
                         .map(|(&id, m)| (id, m.revision))
                         .collect();
+                    let probe_mode = PROBE_MODE.load(Ordering::Relaxed);
                     let active = !entries.is_empty()
-                        && (PROBE_ACTIVE.load(Ordering::Relaxed)
-                            || CGEventSourceButtonState(0, 0)
-                            || CGEventSourceButtonState(0, 1));
-                    if active || was_active || generation != last_generation {
+                        && (probe_mode == 1
+                            || (probe_mode == 0
+                                && (CGEventSourceButtonState(0, 0)
+                                    || CGEventSourceButtonState(0, 1))));
+                    // Focus can raise an owner without moving it or reliably
+                    // delivering a move/order callback. Repair idle order too.
+                    let idle_check = last_idle_check.elapsed() >= Duration::from_millis(100);
+                    if active || was_active || idle_check || generation != last_generation {
                         let _pool = crate::native::AutoreleasePoolGuard::new();
                         for (owner, revision) in &entries {
                             // Native dragging can raise the owner after its move
                             // notification. Reassert relative order throughout
                             // the gesture, including samples without movement.
-                            sample_owner(*owner, *revision, active);
+                            sample_owner(*owner, *revision, active || idle_check);
+                        }
+                        if idle_check {
+                            last_idle_check = Instant::now();
                         }
                     }
                     last_generation = generation;
@@ -130,7 +220,24 @@ unsafe fn api() -> Option<&'static Api> {
         );
         let commit = libc::dlsym(libc::RTLD_DEFAULT, c"SLSTransactionCommit".as_ptr());
         let order = libc::dlsym(libc::RTLD_DEFAULT, c"SLSTransactionOrderWindow".as_ptr());
-        if create.is_null() || move_window.is_null() || commit.is_null() || order.is_null() {
+        let set_level = libc::dlsym(libc::RTLD_DEFAULT, c"SLSTransactionSetWindowLevel".as_ptr());
+        let set_sublevel = libc::dlsym(
+            libc::RTLD_DEFAULT,
+            c"SLSTransactionSetWindowSubLevel".as_ptr(),
+        );
+        let get_sublevel = libc::dlsym(libc::RTLD_DEFAULT, c"SLSGetWindowSubLevel".as_ptr());
+        if [
+            create,
+            move_window,
+            commit,
+            order,
+            set_level,
+            set_sublevel,
+            get_sublevel,
+        ]
+        .iter()
+        .any(|p| p.is_null())
+        {
             eprintln!("i3osx: direct companion transactions unavailable; using AppKit tracking");
             return None;
         }
@@ -139,6 +246,9 @@ unsafe fn api() -> Option<&'static Api> {
             move_window: std::mem::transmute::<*mut c_void, Move>(move_window),
             commit: std::mem::transmute::<*mut c_void, Commit>(commit),
             order: std::mem::transmute::<*mut c_void, Order>(order),
+            set_level: std::mem::transmute::<*mut c_void, SetLevel>(set_level),
+            set_sublevel: std::mem::transmute::<*mut c_void, SetLevel>(set_sublevel),
+            get_sublevel: std::mem::transmute::<*mut c_void, GetSublevel>(get_sublevel),
         })
     })
     .as_ref()
@@ -160,6 +270,20 @@ pub(crate) unsafe fn register(
     {
         return;
     }
+    if crate::mission_control::active() {
+        // Covers an AppKit update that began before the entry notification.
+        if let Some(api) = api() {
+            let tx = (api.create)(SLSMainConnectionID());
+            if !tx.is_null() {
+                for s in Some(ring).into_iter().chain(title) {
+                    (api.order)(tx, s.id, 0, 0);
+                }
+                (api.commit)(tx, 0);
+                CFRelease(tx);
+            }
+        }
+        return;
+    }
     WINDOWS.lock().unwrap().insert(
         owner,
         Motion {
@@ -171,6 +295,8 @@ pub(crate) unsafe fn register(
             border_visible,
             order_dirty: true,
             revision: REVISION.fetch_add(1, Ordering::Relaxed),
+            stack: None,
+            ordered_at: None,
         },
     );
     start_worker();
@@ -204,6 +330,9 @@ pub(crate) unsafe fn follow(owner: u32) -> bool {
         // The independent sampler and main tracking timer will retry resizes.
         Err(_) => return true,
     };
+    if handled.is_some() && (!is_active(owner) || crate::mission_control::active()) {
+        return true;
+    }
     if handled.is_some() {
         wake();
     }
@@ -214,9 +343,25 @@ pub(crate) fn sampled_frame(owner: u32) -> Option<Frame> {
     WINDOWS.try_lock().ok()?.get(&owner).map(|m| m.observed)
 }
 
+pub(crate) fn rendered_frame(owner: u32) -> Option<Frame> {
+    WINDOWS.lock().unwrap().get(&owner).map(|m| m.frame)
+}
+
 pub(crate) fn reorder(owner: u32) -> bool {
     let found = if let Ok(mut windows) = WINDOWS.try_lock() {
         if let Some(motion) = windows.get_mut(&owner) {
+            if !is_active(owner) || crate::mission_control::active() {
+                motion.order_dirty = true;
+                return true;
+            }
+            // Our own relative ordering can produce another order callback.
+            // The active/idle sampler covers native raises during this interval.
+            if motion
+                .ordered_at
+                .is_some_and(|at| at.elapsed() < Duration::from_millis(8))
+            {
+                return true;
+            }
             motion.order_dirty = true;
             true
         } else {
@@ -232,10 +377,23 @@ pub(crate) fn reorder(owner: u32) -> bool {
 }
 
 unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
+    if crate::mission_control::active() || !is_active(owner) {
+        return;
+    }
+    if PROBE_MODE.load(Ordering::Relaxed) != 0 {
+        PROBE_SAMPLES.fetch_add(1, Ordering::Relaxed);
+    }
     // One-window metadata comes directly from the server even when the main loop
     // or its notification cache is behind a foreign app's native drag.
-    let Some(frame) = server_bounds(owner) else {
+    let Some((frame, level)) = server_state(owner) else {
         return;
+    };
+    let Some(api) = api() else {
+        return;
+    };
+    let stack = Stack {
+        level,
+        sublevel: (api.get_sublevel)(SLSMainConnectionID(), owner),
     };
     let Ok(mut windows) = WINDOWS.try_lock() else {
         return;
@@ -243,16 +401,19 @@ unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
     let Some(motion) = windows.get_mut(&owner).filter(|m| m.revision == revision) else {
         return;
     };
+    if crate::mission_control::active() || !is_active(owner) {
+        return;
+    }
     motion.observed = frame;
     let moved = (motion.frame.x - frame.x).abs() > 0.01 || (motion.frame.y - frame.y).abs() > 0.01;
     let translate = translation_only(motion.frame, frame) && moved;
-    let order = force_order || moved || motion.order_dirty;
+    let order = force_order || moved || motion.order_dirty || motion.stack != Some(stack);
     if translate || order {
         // Position and stacking land together, without a second commit exposing
         // an intermediate frame where the native owner covers its companions.
         let applied = transact(
             translate.then_some(frame),
-            order.then_some((owner, motion.border_visible)),
+            order.then_some((owner, motion.border_visible, stack)),
             motion.ring,
             motion.title,
             false,
@@ -262,21 +423,16 @@ unsafe fn sample_owner(owner: u32, revision: u64, force_order: bool) {
             motion.moved = true;
         }
         motion.order_dirty = !applied;
+        if order && applied {
+            motion.stack = Some(stack);
+            motion.ordered_at = Some(Instant::now());
+        }
     }
-}
-
-unsafe fn move_surfaces(
-    frame: Frame,
-    ring: Surface,
-    title: Option<Surface>,
-    synchronous: bool,
-) -> bool {
-    transact(Some(frame), None, ring, title, synchronous)
 }
 
 unsafe fn transact(
     frame: Option<Frame>,
-    order: Option<(u32, bool)>,
+    order: Option<(u32, bool, Stack)>,
     ring: Surface,
     title: Option<Surface>,
     synchronous: bool,
@@ -297,7 +453,14 @@ unsafe fn transact(
             );
         }
     }
-    if let Some((owner, border_visible)) = order {
+    if let Some((owner, border_visible, stack)) = order {
+        // Relative ordering is constrained by level AND sublevel. A native
+        // activation can promote the owner while both companions stay behind.
+        // Copy its exact strata, then order above it, preserving other apps.
+        for surface in Some(ring).into_iter().chain(title) {
+            (api.set_level)(transaction, surface.id, stack.level);
+            (api.set_sublevel)(transaction, surface.id, stack.sublevel);
+        }
         let mut above = owner;
         if let Some(title) = title {
             (api.order)(transaction, title.id, 1, above);
@@ -320,6 +483,7 @@ fn translation_only(old: Frame, new: Frame) -> bool {
 /// created by the smoke process. Public server snapshots check both surface IDs.
 pub(crate) unsafe fn smoke_pair(
     base: Frame,
+    owner: u32,
     ring: Surface,
     title: Surface,
 ) -> Result<Frame, String> {
@@ -332,7 +496,19 @@ pub(crate) unsafe fn smoke_pair(
                 y: base.y + (step % 5) as f64 * 50.0,
                 ..base
             };
-            if !move_surfaces(frame, ring, Some(title), false) {
+            let api = api().ok_or("direct companion transaction unavailable")?;
+            let (_, level) = server_state(owner).ok_or("probe anchor missing")?;
+            let stack = Stack {
+                level,
+                sublevel: (api.get_sublevel)(SLSMainConnectionID(), owner),
+            };
+            if !transact(
+                Some(frame),
+                Some((owner, true, stack)),
+                ring,
+                Some(title),
+                false,
+            ) {
                 return Err("direct companion transaction unavailable".into());
             }
             // Server metadata can lag transaction submission under load. Check
@@ -397,7 +573,7 @@ pub(crate) unsafe fn smoke_independent_tracking(
     }
     impl Drop for Cleanup {
         fn drop(&mut self) {
-            PROBE_ACTIVE.store(false, Ordering::Relaxed);
+            PROBE_MODE.store(0, Ordering::Relaxed);
             remove(self.owner, self.ring);
             wake();
         }
@@ -407,32 +583,51 @@ pub(crate) unsafe fn smoke_independent_tracking(
         ring: ring.id,
     };
     register(owner, base, ring, Some(title), true);
-    PROBE_ACTIVE.store(true, Ordering::Relaxed);
+    activate(Some(owner));
+    PROBE_MODE.store(1, Ordering::Relaxed);
     wake();
     let mut last = base;
     for step in 0..16 {
+        if step == 8 {
+            // No input and no notifications: periodic idle repair must also
+            // handle keyboard focus or another app's late stacking changes.
+            PROBE_MODE.store(2, Ordering::Relaxed);
+        }
         let frame = Frame {
-            x: base.x + if step % 2 == 0 { 2.0 } else { 4.0 },
-            y: base.y + (step % 4) as f64 * 2.0,
+            x: base.x + if (step / 2) % 2 == 0 { 2.0 } else { 4.0 },
+            y: base.y + ((step / 2) % 4) as f64 * 2.0,
             ..base
         };
         // This ID is created exclusively by the smoke process, never a user app.
-        if !move_surfaces(
-            frame,
-            Surface {
-                id: owner,
-                dx: 0.0,
-                dy: 0.0,
-            },
-            None,
-            true,
-        ) || SLSOrderWindow(SLSMainConnectionID(), owner, 1, 0) != 0
-        {
-            return Err("transparent probe owner move/raise failed".into());
+        let api = api().ok_or("stacking transaction API missing")?;
+        let tx = (api.create)(SLSMainConnectionID());
+        if tx.is_null() {
+            return Err("probe stacking transaction missing".into());
+        }
+        let level = if step % 4 == 2 { 1 } else { 0 };
+        let sublevel = if step % 2 == 1 { 17 } else { 0 };
+        (api.move_window)(tx, owner, NSPoint::new(frame.x, frame.y));
+        (api.set_level)(tx, owner, level);
+        (api.set_sublevel)(tx, owner, sublevel);
+        (api.order)(tx, owner, 1, 0);
+        (api.commit)(tx, 1);
+        CFRelease(tx);
+        let actual = (api.get_sublevel)(SLSMainConnectionID(), owner);
+        if actual != sublevel {
+            return Err(format!(
+                "probe sublevel query failed at step {step}: expected={sublevel} actual={actual}"
+            ));
         }
         let deadline = std::time::Instant::now() + Duration::from_millis(250);
         loop {
-            if smoke_position(frame, ring, title).is_ok() && smoke_order(owner, ring.id, title.id) {
+            let matches_stack = [ring, title].iter().all(|s| {
+                server_state(s.id).is_some_and(|(_, l)| l == level)
+                    && (api.get_sublevel)(SLSMainConnectionID(), s.id) == sublevel
+            });
+            if smoke_position(frame, ring, title).is_ok()
+                && smoke_order(owner, ring.id, title.id)
+                && matches_stack
+            {
                 break;
             }
             if std::time::Instant::now() >= deadline {
@@ -447,6 +642,61 @@ pub(crate) unsafe fn smoke_independent_tracking(
             std::thread::sleep(Duration::from_millis(1));
         }
         last = frame;
+    }
+    // Real input is ignored in probe mode. An inactive registry must stop
+    // querying owners, while reactivation resumes without rebuilding surfaces.
+    activate(None);
+    std::thread::sleep(Duration::from_millis(10));
+    let before = PROBE_SAMPLES.load(Ordering::Relaxed);
+    follow(owner);
+    reorder(owner);
+    std::thread::sleep(Duration::from_millis(40));
+    if PROBE_SAMPLES.load(Ordering::Relaxed) != before {
+        return Err("inactive owner continued being sampled".into());
+    }
+    activate(Some(owner));
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while PROBE_SAMPLES.load(Ordering::Relaxed) == before {
+        if Instant::now() >= deadline {
+            return Err("reactivation did not resume tracking".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    crate::mission_control::set_active(true);
+    let result: Result<(), String> = (|| {
+        let deadline = Instant::now() + Duration::from_millis(250);
+        while smoke_ranks(owner, ring.id, title.id)[..2]
+            .iter()
+            .any(Option::is_some)
+        {
+            if Instant::now() >= deadline {
+                return Err("Mission Control left companions ordered in".into());
+            }
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        let before = PROBE_SAMPLES.load(Ordering::Relaxed);
+        follow(owner);
+        reorder(owner);
+        std::thread::sleep(Duration::from_millis(40));
+        if PROBE_SAMPLES.load(Ordering::Relaxed) != before {
+            return Err("Mission Control continued sampling owners".into());
+        }
+        if smoke_ranks(owner, ring.id, title.id)[..2]
+            .iter()
+            .any(Option::is_some)
+        {
+            return Err("Mission Control callbacks resurrected companions".into());
+        }
+        Ok(())
+    })();
+    crate::mission_control::set_active(false);
+    result?;
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while !smoke_order(owner, ring.id, title.id) {
+        if Instant::now() >= deadline {
+            return Err("Mission Control exit did not restore companions".into());
+        }
+        std::thread::sleep(Duration::from_millis(1));
     }
     Ok(last)
 }
@@ -482,6 +732,10 @@ unsafe fn own_server_origin(window: u32) -> Option<(f64, f64)> {
 }
 
 unsafe fn server_bounds(window: u32) -> Option<Frame> {
+    server_state(window).map(|(frame, _)| frame)
+}
+
+unsafe fn server_state(window: u32) -> Option<(Frame, i32)> {
     use cocoa::base::id;
     let list = crate::native::CGWindowListCopyWindowInfo(1 << 3, window);
     if list.is_null() {
@@ -489,12 +743,15 @@ unsafe fn server_bounds(window: u32) -> Option<Frame> {
     }
     let result = if crate::native::CFArrayGetCount(list) > 0 {
         let info = crate::native::CFArrayGetValueAtIndex(list, 0) as id;
-        crate::native::nsdict_bounds(info, "kCGWindowBounds")
+        crate::native::nsdict_bounds(info, "kCGWindowBounds").zip(
+            crate::native::nsdict_i64(info, "kCGWindowLayer")
+                .and_then(|level| i32::try_from(level).ok()),
+        )
     } else {
         None
     };
     CFRelease(list as CFTypeRef);
-    result.filter(|f| {
+    result.filter(|(f, _)| {
         [f.x, f.y, f.width, f.height].iter().all(|v| v.is_finite())
             && f.width > 0.0
             && f.height > 0.0
@@ -504,6 +761,18 @@ unsafe fn server_bounds(window: u32) -> Option<Frame> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn delayed_focus_cannot_steal_an_active_pointer_gesture() {
+        focus(Some(7));
+        interact(Some(9));
+        focus(Some(10));
+        assert!(is_active(9));
+        assert!(!is_active(10));
+        release_interaction();
+        assert!(is_active(10));
+        focus(None);
+        assert!(!is_active(10));
+    }
     #[test]
     fn stale_panel_removal_preserves_its_replacement_and_last_server_frame() {
         let owner = u32::MAX - 10;
@@ -528,6 +797,8 @@ mod tests {
                 border_visible: true,
                 order_dirty: false,
                 revision: 0,
+                stack: None,
+                ordered_at: None,
             },
         );
         assert!(remove(owner, 41).is_none());
