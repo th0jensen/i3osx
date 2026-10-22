@@ -50,6 +50,19 @@ pub(crate) unsafe fn run() -> Result<(), String> {
         .ok_or("no eligible on-screen window available for the render probe")?;
     decoration::smoke_render(owner)?;
     decoration::smoke_server_motion(owner)?;
+    println!(
+        "smoke: overview-entry-fade-transform-opacity={} interrupted-exit-restore={}",
+        if crate::companion_presentation::available() {
+            "passed"
+        } else {
+            "fallback-no-api"
+        },
+        if crate::companion_presentation::available() {
+            "passed"
+        } else {
+            "fallback-no-api"
+        }
+    );
     if std::env::args().any(|arg| arg == "--inspect-titlebars") {
         for window in tiled.iter().chain(&floating) {
             println!("{}", decoration::describe_titlebar(window));

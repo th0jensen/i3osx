@@ -49,6 +49,22 @@ pub(crate) fn set_active(value: bool) {
     }
 }
 
+pub(crate) fn fade_finished() {
+    unsafe {
+        dispatch_async_f(
+            std::ptr::addr_of!(_dispatch_main_q).cast_mut(),
+            std::ptr::null_mut(),
+            deliver_fade_finished,
+        );
+    }
+}
+
+extern "C" fn deliver_fade_finished(_: *mut c_void) {
+    crate::events::with_manager(|manager| unsafe {
+        manager.mission_control_fade_finished();
+    });
+}
+
 unsafe extern "C" {
     static _dispatch_main_q: c_void;
     fn dispatch_async_f(queue: *mut c_void, context: *mut c_void, work: extern "C" fn(*mut c_void));
