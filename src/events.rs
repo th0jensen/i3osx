@@ -104,6 +104,24 @@ fn next_screen_topology_streak(
     }
 }
 
+/// Immediate callbacks must not re-enter a manager operation or schedule expensive
+/// discovery merely because a synchronous WindowServer/AX call is still in flight.
+pub(crate) fn try_with_manager<F>(f: F) -> bool
+where
+    F: FnOnce(&mut WindowManager),
+{
+    MANAGER.with(|manager| {
+        let Ok(mut borrowed) = manager.try_borrow_mut() else {
+            return false;
+        };
+        let Some(manager) = borrowed.as_mut() else {
+            return false;
+        };
+        f(manager);
+        true
+    })
+}
+
 pub(crate) fn with_manager<F>(f: F) -> bool
 where
     F: FnOnce(&mut WindowManager),
@@ -121,6 +139,20 @@ where
         f(manager);
         true
     })
+}
+
+#[cfg(test)]
+mod immediate_manager_tests {
+    use super::*;
+
+    #[test]
+    fn immediate_callback_defers_when_manager_is_already_borrowed() {
+        MANAGER.with(|manager| {
+            let _active_operation = manager.borrow_mut();
+            assert!(!try_with_manager(|_| panic!("must not re-enter manager")));
+        });
+        assert!(!try_with_manager(|_| panic!("must not use absent manager")));
+    }
 }
 
 pub(crate) unsafe extern "C" fn ax_observer_callback(

@@ -1,5 +1,6 @@
 //! Optional WindowServer notifications accelerate companion movement and removal.
-//! All foreign callbacks only enqueue work; AppKit and manager state stay on main.
+//! Main-thread movement callbacks update immediately; foreign-thread and reentrant
+//! callbacks coalesce onto main. AppKit and manager state always stay on main.
 use crate::model::Frame;
 use crate::native::SLSMainConnectionID;
 use cocoa::foundation::{NSPoint, NSRect, NSSize};
@@ -22,6 +23,7 @@ static WATCHED: OnceLock<Mutex<HashSet<u32>>> = OnceLock::new();
 static LEAVING: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 static QUEUED: AtomicBool = AtomicBool::new(false);
 static REORDER: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+static MOVED: LazyLock<Mutex<HashSet<u32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
 
 pub(crate) unsafe fn live_bounds(id: u32) -> Option<Frame> {
     static BOUNDS: OnceLock<Option<Bounds>> = OnceLock::new();
@@ -108,6 +110,19 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
     if !relevant {
         return;
     }
+    if matches!(event, 806 | 807) {
+        // RetroMac also handles main-thread server events inline. Avoid adding
+        // another run-loop turn of visible lag, but never re-enter an active
+        // manager operation or touch AppKit from a WindowServer worker thread.
+        if libc::pthread_main_np() != 0
+            && crate::events::try_with_manager(|manager| {
+                manager.track_decoration_owner(id);
+            })
+        {
+            return;
+        }
+        MOVED.lock().unwrap().insert(id);
+    }
     if matches!(event, 816 | 1326)
         && let Ok(mut leaving) = LEAVING.lock()
     {
@@ -125,7 +140,8 @@ extern "C" fn deliver(_: *mut c_void) {
     QUEUED.store(false, Ordering::Release);
     let ids = std::mem::take(&mut *LEAVING.lock().unwrap());
     let reorder: Vec<_> = REORDER.lock().unwrap().drain().collect();
+    let moved: Vec<_> = MOVED.lock().unwrap().drain().collect();
     crate::events::with_manager(|manager| unsafe {
-        manager.window_server_decorations_changed(&ids, &reorder);
+        manager.window_server_decorations_changed(&ids, &reorder, &moved);
     });
 }

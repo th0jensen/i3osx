@@ -861,6 +861,7 @@ unsafe fn title_view_class() -> &'static Class {
 
 struct MoveRequest {
     element: usize,
+    window_id: Option<u32>,
     target: Frame,
 }
 impl Drop for MoveRequest {
@@ -889,6 +890,15 @@ impl GeometryWorker {
         std::thread::Builder::new()
             .name("i3osx-floating-geometry".into())
             .spawn(move || {
+                unsafe {
+                    let result = libc::pthread_set_qos_class_self_np(
+                        libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE,
+                        0,
+                    );
+                    if result != 0 {
+                        eprintln!("i3osx: could not set floating geometry thread QoS ({result})");
+                    }
+                }
                 loop {
                     let request = {
                         let (lock, ready) = &*worker;
@@ -904,10 +914,24 @@ impl GeometryWorker {
                     };
                     unsafe {
                         let _pool = AutoreleasePoolGuard::new();
-                        let _ = set_ax_frame(request.element as AXUIElementRef, request.target);
+                        if let Some(current) = request
+                            .window_id
+                            .and_then(|id| crate::window_events::live_bounds(id))
+                        {
+                            // Dragging needs a write, not two cross-process AX
+                            // frame reads before every write. Keep AX fallback
+                            // for owners without a usable WindowServer identity.
+                            let _ = set_ax_frame_from_current(
+                                request.element as AXUIElementRef,
+                                current,
+                                request.target,
+                            );
+                        } else {
+                            let _ = set_ax_frame(request.element as AXUIElementRef, request.target);
+                        }
                         dispatch_async_f(
                             dispatch_get_main_queue(),
-                            ptr::null_mut(),
+                            request.window_id.unwrap_or(0) as usize as *mut libc::c_void,
                             geometry_committed,
                         );
                     }
@@ -916,7 +940,12 @@ impl GeometryWorker {
             .expect("floating geometry worker");
         Self { shared }
     }
-    pub(crate) unsafe fn submit(&self, element: AXUIElementRef, target: Frame) {
+    pub(crate) unsafe fn submit(
+        &self,
+        element: AXUIElementRef,
+        window_id: Option<u32>,
+        target: Frame,
+    ) {
         CFRetain(element as CFTypeRef);
         let (lock, ready) = &*self.shared;
         let mut pending = lock.lock().unwrap();
@@ -928,6 +957,7 @@ impl GeometryWorker {
             key,
             MoveRequest {
                 element: element as usize,
+                window_id,
                 target,
             },
         );
@@ -964,9 +994,16 @@ unsafe fn dispatch_get_main_queue() -> *mut libc::c_void {
     ptr::addr_of!(_dispatch_main_q).cast_mut()
 }
 
-extern "C" fn geometry_committed(_: *mut libc::c_void) {
+extern "C" fn geometry_committed(context: *mut libc::c_void) {
     unsafe {
-        crate::events::schedule_refresh_next_run_loop();
+        let owner = context as usize as u32;
+        if owner != 0 {
+            crate::events::with_manager(|manager| manager.track_decoration_owner(owner));
+        }
+        let buttons: u64 = msg_send![class!(NSEvent), pressedMouseButtons];
+        if buttons & 3 == 0 {
+            crate::events::schedule_refresh_next_run_loop();
+        }
     }
 }
 

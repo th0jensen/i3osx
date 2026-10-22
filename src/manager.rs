@@ -244,7 +244,8 @@ impl WindowManager {
                         - self.config.decorations.border_overlap(),
                 );
                 if frame_needs_update(window.frame, target) {
-                    self.geometry_worker.submit(window.element, target);
+                    self.geometry_worker
+                        .submit(window.element, window.window_id, target);
                 }
             }
         }
@@ -277,10 +278,20 @@ impl WindowManager {
         self.decorations.borrow_mut().track_live();
     }
 
+    pub(crate) unsafe fn track_decoration_owner(&self, owner: u32) {
+        if self.paused || self.space_overlay_suppressed || self.fullscreen_overlay_suppressed {
+            return;
+        }
+        if let Some(frame) = crate::window_events::live_bounds(owner) {
+            self.decorations.borrow_mut().track_frame(owner, frame);
+        }
+    }
+
     pub(crate) unsafe fn window_server_decorations_changed(
         &self,
         leaving: &[u32],
         reordered: &[u32],
+        moved: &[u32],
     ) {
         for &id in leaving {
             self.decorations.borrow_mut().window_leaving(id);
@@ -294,11 +305,15 @@ impl WindowManager {
             {
                 self.decorations.borrow().reorder_owners(reordered);
             }
-            self.track_decoration_frames();
+            for &owner in moved {
+                self.track_decoration_owner(owner);
+            }
         } else if !reordered.is_empty() || !leaving.is_empty() {
             self.paint_decorations(!reordered.is_empty());
         } else {
-            self.track_decoration_frames();
+            for &owner in moved {
+                self.track_decoration_owner(owner);
+            }
         }
     }
 
@@ -558,7 +573,8 @@ impl WindowManager {
                 ..drag.origin
             }
         };
-        self.geometry_worker.submit(window.element, target);
+        self.geometry_worker
+            .submit(window.element, window.window_id, target);
     }
 
     pub(crate) fn end_decoration_drag(&mut self) {

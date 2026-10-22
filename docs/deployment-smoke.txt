@@ -4,19 +4,19 @@ Branch: feature/i3-window-decorations
 Host: macOS 27.2 (26B118), arm64
 Installed executable: ~/Library/Application Support/i3osx/i3osx
 LaunchAgent: com.th0jensen.i3osx
-Current verified deployment PID: 38873
+Current verified deployment PID: 40110
 
 Validation:
-- just check: PASS (formatting, 112 tests, debug build, release build).
+- just check: PASS (formatting, 113 tests, debug build, release build).
 - just install: PASS (signed staging artifact, hidden renderer/selector preflight,
   atomic replacement, stable installed process path and startup survival check).
 - just smoke: PASS (signature, Accessibility, config/state parsing, AX inventory,
   offscreen title rendering, 32 move/resize steps on its own hidden companions,
   preference ownership, running process).
-- Live desktop snapshot: 1 display, 2 tiled owners, 3 floating owners.
+- Live desktop snapshot: 1 display, 1 tiled owner, 4 floating owners.
 - Native title replacement candidates in this snapshot: 0. Unified/custom chrome
   uses the external title fallback; no claim of universal native chrome removal.
-- Direct WindowServer bounds reads: 32/32 successful, mean 21.8 microseconds/read.
+- Direct WindowServer bounds reads: 32/32 successful, mean 25.0 microseconds/read.
   This measures the read call only, not end-to-end visual drag latency.
 - Configured corner radius 0.25 matches the durable ownership journal.
 - Explicit just stop in the previous pass restored the original corner preference
@@ -24,6 +24,19 @@ Validation:
 - Startup recovery also restored an earlier interrupted deployment's journal.
 
 Latest QA follow-up implemented:
+- User reports much better movement with some remaining minor "jelliness".
+- Main-thread WindowServer move/resize callbacks now update the affected owner's
+  companions immediately. Off-main/reentrant callbacks coalesce onto main, and
+  only moved owner IDs are read rather than every floater on every notification.
+  A regression test checks that inline delivery cannot re-enter a borrowed manager.
+- The title-drag worker now explicitly runs at user-interactive QoS and uses live
+  WindowServer bounds before writing geometry, avoiding redundant AX frame reads.
+  Its completion callback updates that owner directly instead of queuing full
+  discovery on every write while dragging. AX fallback remains available.
+- No claim of zero visible separation: companion windows still follow separately
+  rendered owner windows, and visual drag latency was not measured by smoke tests.
+
+Retained from earlier QA passes:
 - User found radius 0.01 ineffective. Raised it to 0.25 as the next intermediate
   experiment between 0.01 and the effective 0.5; minimum effective value unknown.
 - Removed the half-point inward overlap. The entire 2-point border now sits
@@ -36,7 +49,6 @@ Latest QA follow-up implemented:
 - Focus/title-triggered full AX discovery waits until mouse release, including
   the interval between initial mouse-down and the first native drag event.
 
-Retained from the previous QA pass:
 - Geometry movement path reads direct WindowServer bounds, moves only companion
   surfaces, flushes changed geometry, and polls at 120 Hz only while dragging.
   It avoids full CG window-list scans and cross-process AX frame reads on the fast
@@ -53,6 +65,8 @@ Backups:
   ~/Library/Application Support/i3osx/deployment-backups/20261022-201424-qa2
 - Installation/config/state/journal before this QA pass:
   ~/Library/Application Support/i3osx/deployment-backups/20261022-202749-qa3
+- Installation/config/state/journal before the latest movement pass:
+  ~/Library/Application Support/i3osx/deployment-backups/20261022-203207-qa4
 
 Installation hardening during this work:
 - Replaced the stale default signing-certificate hash with the available matching
