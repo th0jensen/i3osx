@@ -18,7 +18,7 @@ default:
 build:
     cargo build --release --locked
 
-# Exercise drawing and direct server movement using only this process's offscreen panels.
+# Exercise drawing and server movement using only this process's invisible panels.
 render-smoke: build
     target/release/i3osx --render-smoke
 
@@ -48,7 +48,12 @@ install: build
     }
     codesign --force --sign "{{ sign_identity }}" --identifier "{{ label }}" "{{ staged_bin }}"
     codesign --verify --strict --verbose=2 "{{ staged_bin }}"
-    "{{ staged_bin }}" --render-smoke
+    preflight_dir=$(mktemp -d)
+    trap 'rm -rf "$preflight_dir"' EXIT HUP INT TERM
+    cp "{{ staged_bin }}" "$preflight_dir/i3osx-render-probe"
+    cmp -s "{{ staged_bin }}" "$preflight_dir/i3osx-render-probe"
+    codesign --verify --strict "$preflight_dir/i3osx-render-probe"
+    "$preflight_dir/i3osx-render-probe" --render-smoke
 
     launchctl bootout "gui/{{ uid }}/{{ label }}" 2>/dev/null || \
         launchctl bootout "gui/{{ uid }}" "{{ plist }}" 2>/dev/null || true
@@ -160,7 +165,14 @@ smoke:
         "{{ bin }}"*) ;;
         *) echo "running process is not the installed binary: $running_command" >&2; exit 1 ;;
     esac
-    "{{ bin }}" --smoke-check
+    # Isolate AppKit's diagnostic process from the running service identity/path.
+    # The copy retains the exact installed bytes and code-signing identity.
+    probe_dir=$(mktemp -d)
+    trap 'rm -rf "$probe_dir"' EXIT HUP INT TERM
+    cp "{{ bin }}" "$probe_dir/i3osx-smoke-probe"
+    cmp -s "{{ bin }}" "$probe_dir/i3osx-smoke-probe"
+    codesign --verify --strict "$probe_dir/i3osx-smoke-probe"
+    "$probe_dir/i3osx-smoke-probe" --smoke-check
     kill -0 "$running_pid"
     echo "smoke: LaunchAgent pid $running_pid remains running from the installed path"
 

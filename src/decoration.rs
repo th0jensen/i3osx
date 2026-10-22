@@ -322,7 +322,9 @@ impl Decorations {
         }
         for (key, decoration) in &mut self.windows {
             if key.window_id == Some(owner_id) {
-                decoration.follow_owner(frame);
+                decoration.follow_owner(
+                    crate::companion_motion::sampled_frame(owner_id).unwrap_or(frame),
+                );
             }
         }
     }
@@ -335,10 +337,10 @@ impl Decorations {
             {
                 continue;
             }
-            if let Some(frame) = key
-                .window_id
-                .and_then(|id| crate::window_events::live_bounds(id))
-            {
+            if let Some(frame) = key.window_id.and_then(|id| {
+                crate::companion_motion::sampled_frame(id)
+                    .or_else(|| crate::window_events::live_bounds(id))
+            }) {
                 decoration.follow_owner(frame);
             }
         }
@@ -681,6 +683,7 @@ impl WindowDecoration {
             self.owner_frame,
             surface(ring as u32, self.geometry.outer),
             self.geometry.title.map(|f| surface(title_id as u32, f)),
+            self.border_width > 0.0,
         );
     }
 }
@@ -1164,13 +1167,13 @@ pub(crate) unsafe fn smoke_render(owner: &ManagedWindow) -> Result<(), String> {
     Ok(())
 }
 
-/// These panels are ordered far outside every display, never key or activated.
-/// The worker checks actual server positions through 64 rapid direction changes.
+/// Empty transparent, input-transparent panels are never key or activated.
+/// The worker checks server positions through 64 direction changes and handoff.
 pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), String> {
     let screens = screen_infos();
     let base = Frame {
-        x: screens.iter().map(|s| s.frame.x).fold(0.0_f64, f64::min) - 20000.0,
-        y: screens.iter().map(|s| s.frame.y).fold(0.0_f64, f64::min) - 20000.0,
+        x: screens[0].frame.x + 60.0,
+        y: screens[0].frame.y + 100.0,
         width: 400.0,
         height: 300.0,
     };
@@ -1187,6 +1190,12 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
     let bounds = geometry(base, Some(22.0), None, 2.0, 0.0, true);
     let mut decoration = WindowDecoration::new(1, &spec, bounds);
     decoration.update(&spec, bounds, 2.0, 0, false);
+    // Off-display WindowServer movement is not reliably observable on this OS.
+    // Keep the actual AppKit panels inside the display but hide all their
+    // drawing, retaining clear backgrounds and no shadows or input handling.
+    let _: () = msg_send![decoration.ring_view, setHidden: YES];
+    let _: () = msg_send![decoration.view, setHidden: YES];
+    let _: () = msg_send![decoration.panel, setIgnoresMouseEvents: YES];
     let _: () = msg_send![decoration.ring, orderFront: nil];
     let _: () = msg_send![decoration.panel, orderFront: nil];
     let app: id = msg_send![class!(NSApplication), sharedApplication];
@@ -1195,7 +1204,7 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
     // Allow AppKit's initial ordering/backing transaction to reach the server
     // before testing independent moves of these newly created surfaces.
     let run_loop: id = msg_send![class!(NSRunLoop), currentRunLoop];
-    let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02_f64];
+    let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.1_f64];
     let _: () = msg_send![run_loop, runUntilDate: until];
     let ring: i64 = msg_send![decoration.ring, windowNumber];
     let title: i64 = msg_send![decoration.panel, windowNumber];
@@ -1218,7 +1227,56 @@ pub(crate) unsafe fn smoke_server_motion(owner: &ManagedWindow) -> Result<(), St
     let _: () = msg_send![class!(CATransaction), flush];
     let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.02_f64];
     let _: () = msg_send![run_loop, runUntilDate: until];
-    crate::companion_motion::smoke_position(base, ring, title)
+    crate::companion_motion::smoke_position(base, ring, title)?;
+    struct ProbeOwner(id);
+    impl Drop for ProbeOwner {
+        fn drop(&mut self) {
+            unsafe {
+                let _: () = msg_send![self.0, orderOut: nil];
+                let _: () = msg_send![self.0, release];
+            }
+        }
+    }
+    // Empty clear panels have no visible pixels. Place them inside the display
+    // solely to use CoreGraphics' documented front-to-back ordering query.
+    // The offscreen list includes windows but does not promise their order.
+    let ordering_base = Frame {
+        x: screens[0].frame.x + 10.0,
+        y: screens[0].frame.y + 50.0,
+        width: 30.0,
+        height: 30.0,
+    };
+    let probes = [
+        ProbeOwner(make_panel(true)),
+        ProbeOwner(make_panel(true)),
+        ProbeOwner(make_panel(true)),
+    ];
+    for probe in &probes {
+        let view: id = msg_send![probe.0, contentView];
+        let _: () = msg_send![view, setWantsLayer: YES];
+        let _: () = msg_send![probe.0, setFrame: ns_rect_from_ax_frame(ordering_base) display: NO];
+        let _: () = msg_send![probe.0, orderFront: nil];
+    }
+    let _: () = msg_send![app, updateWindows];
+    let _: () = msg_send![class!(CATransaction), flush];
+    let until: id = msg_send![class!(NSDate), dateWithTimeIntervalSinceNow: 0.1_f64];
+    let _: () = msg_send![run_loop, runUntilDate: until];
+    let owner_id: i64 = msg_send![probes[0].0, windowNumber];
+    let surface = |panel: id| {
+        let number: i64 = msg_send![panel, windowNumber];
+        crate::companion_motion::Surface {
+            id: number as u32,
+            dx: 0.0,
+            dy: 0.0,
+        }
+    };
+    crate::companion_motion::smoke_independent_tracking(
+        ordering_base,
+        owner_id as u32,
+        surface(probes[1].0),
+        surface(probes[2].0),
+    )?;
+    Ok(())
 }
 
 #[cfg(test)]

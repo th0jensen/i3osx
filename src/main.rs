@@ -57,7 +57,7 @@ fn main() {
             {
                 Ok(()) => {
                     println!(
-                        "smoke: title drawing, owner-ordering selector and offscreen server motion verified"
+                        "smoke: offscreen title drawing, transparent server motion (64/64), main-blocked tracking/ordering (16/16) and owner-ordering selector verified"
                     );
                     return;
                 }

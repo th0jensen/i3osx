@@ -1,6 +1,6 @@
 //! Optional WindowServer notifications accelerate companion movement and removal.
-//! Main-thread movement callbacks update immediately; foreign-thread and reentrant
-//! callbacks coalesce onto main. AppKit and manager state always stay on main.
+//! Translation/ordering callbacks wake an independent server-motion worker.
+//! Resize and fallback delivery use main. AppKit and manager state stay on main.
 use crate::model::Frame;
 use crate::native::SLSMainConnectionID;
 use cocoa::foundation::{NSPoint, NSRect, NSSize};
@@ -111,8 +111,8 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
         return;
     }
     if matches!(event, 806 | 807) {
-        // Translation does not need AppKit: the registry contains only our own
-        // server window IDs. This path also runs on notification worker threads.
+        // Wake the independent single writer rather than applying a callback's
+        // potentially stale geometry over a newer server sample.
         if crate::companion_motion::follow(id) {
             return;
         }
@@ -135,6 +135,9 @@ unsafe extern "C" fn notify(event: u32, data: *const c_void, length: usize, _: *
         leaving.push(id);
     }
     if event == 808 {
+        if crate::companion_motion::reorder(id) {
+            return;
+        }
         REORDER.lock().unwrap().insert(id);
     }
     if !QUEUED.swap(true, Ordering::AcqRel) {
